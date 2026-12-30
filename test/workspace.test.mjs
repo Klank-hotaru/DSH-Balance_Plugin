@@ -65,7 +65,9 @@ function createContext({
     },
     environments: {
       mainDirectory(environmentId) {
-        return mainDirectories[environmentId];
+        const value = mainDirectories[environmentId];
+        if (value instanceof Error) throw value;
+        return value;
       },
     },
   };
@@ -505,6 +507,37 @@ test('marks only a failed workspace unavailable and skips missing sessions', asy
     { id: 'w2', title: 'partial', mainDirectory: 'C:\\code\\partial', tokens: 10 },
   ]);
   assert.deepEqual(disposed, ['good']);
+});
+
+test('keeps other workspaces when one workspace environment cannot be read', async () => {
+  const environmentError = new Error('environment missing');
+  const projections = createProjection({
+    s1: usage(1, 1, 1, 1),
+    s2: usage(2, 2, 2, 2),
+  });
+  const { ctx, observeCalls } = createContext({
+    workspaces: [
+      createWorkspace('w1', 'broken-env', 'e1', ['s1']),
+      createWorkspace('w2', 'healthy', 'e2', ['s2']),
+    ],
+    mainDirectories: {
+      e1: environmentError,
+      e2: 'C:\\code\\healthy',
+    },
+    observations: {
+      s1: { data: { sessionId: 's1' } },
+      s2: { data: { sessionId: 's2' } },
+    },
+    projections,
+  });
+
+  const result = await listWorkspaceUsage(ctx);
+
+  assert.deepEqual(result.workspaces, [
+    { id: 'w1', title: 'broken-env', mainDirectory: '', tokens: null },
+    { id: 'w2', title: 'healthy', mainDirectory: 'C:\\code\\healthy', tokens: 8 },
+  ]);
+  assert.deepEqual(observeCalls.map((call) => call.sessionId), ['s2']);
 });
 
 test('returns unavailable when workspace services are missing', async () => {

@@ -527,6 +527,51 @@ test('keeps the last snapshot visible with refreshing and stale notices', () => 
     .some((node) => collectText(node) === '重试'));
 });
 
+test('renders balance and workspace failures independently', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const workspaceData = workspacePayload([
+    {
+      id: 'w1',
+      title: 'healthy',
+      mainDirectory: '/repo/healthy',
+      tokens: 42,
+    },
+    {
+      id: 'w2',
+      title: 'broken',
+      mainDirectory: '/repo/broken',
+      tokens: null,
+    },
+  ]);
+  const balanceFailedPage = renderSection(runtime, section, {
+    phase: 'error',
+    reason: 'missing',
+  }, {
+    workspaceState: { phase: 'ready', data: workspaceData },
+  });
+  const balanceFailedText = collectText(balanceFailedPage);
+  assert.match(balanceFailedText, /未配置 DeepSeek API Key/);
+  assert.match(balanceFailedText, /healthy/);
+  assert.match(balanceFailedText, /42 tokens/);
+  assert.match(balanceFailedText, /broken/);
+  assert.match(balanceFailedText, /暂不可用/);
+  assert.equal(balanceFailedText.includes('0 tokens'), false);
+  assert.equal(balanceFailedText.includes('正在读取工作区用量'), false);
+
+  const workspaceFailedPage = renderSection(runtime, section, {
+    phase: 'ready',
+    data: balancePayload('CNY', '23.41', '3.00', '20.41'),
+  }, {
+    workspaceState: { phase: 'error', reason: 'unavailable' },
+  });
+  const workspaceFailedText = collectText(workspaceFailedPage);
+  assert.match(workspaceFailedText, /¥23\.41/);
+  assert.match(workspaceFailedText, /暂时无法读取工作区用量/);
+  assert.equal(workspaceFailedText.includes('healthy'), false);
+});
+
 test('renders workspaces in order with exact tokens and duplicate-title paths', () => {
   const { plugin } = createPlugin();
   const runtime = createRuntime(plugin);
@@ -1053,6 +1098,68 @@ test('store loads workspaces and keeps the last snapshot on refresh failure', as
     assert.equal(failed.reason, 'server-error');
     assert.equal(failed.data.workspaces[0].tokens, 42);
     assert.equal(failed.refreshing, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('store failures stay isolated between balance and workspaces', async () => {
+  const originalFetch = globalThis.fetch;
+  const run = async (failUrl) => {
+    const { plugin } = createPlugin();
+    const runtime = createRuntime(plugin);
+    const section = runtime.find('settings.section');
+    const injected = section.options.inject();
+    globalThis.fetch = async (url) => {
+      if (url === failUrl) {
+        if (url.endsWith('/balance')) throw new Error('balance offline');
+        return {
+          ok: false,
+          status: 500,
+          async json() {
+            throw new Error('workspace down');
+          },
+        };
+      }
+      if (url.endsWith('/balance')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => balancePayload('CNY', '23.41', '3.00', '20.41'),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => workspacePayload([{
+          id: 'w1',
+          title: 'alpha',
+          mainDirectory: '/repo/alpha',
+          tokens: 42,
+        }]),
+      };
+    };
+    await Promise.all([injected.loadBalance(), injected.loadWorkspaces()]);
+    globalThis.fetch = originalFetch;
+    return injected;
+  };
+
+  try {
+    const balanceFailed = await run('/api/dsh-balance-usage/balance');
+    const failedBalance = balanceFailed.hooks.balance.getSnapshot();
+    assert.equal(failedBalance.phase, 'error');
+    assert.equal(failedBalance.reason, 'network-error');
+    const workspaceState = balanceFailed.hooks.workspaces.getSnapshot();
+    assert.equal(workspaceState.phase, 'ready');
+    assert.equal(workspaceState.data.workspaces[0].tokens, 42);
+
+    const workspaceFailed = await run('/api/dsh-balance-usage/workspaces');
+    const balanceState = workspaceFailed.hooks.balance.getSnapshot();
+    assert.equal(balanceState.phase, 'ready');
+    assert.equal(balanceState.data.balances[0].totalBalance, '23.41');
+    const failedWorkspace = workspaceFailed.hooks.workspaces.getSnapshot();
+    assert.equal(failedWorkspace.phase, 'error');
+    assert.equal(failedWorkspace.reason, 'server-error');
   } finally {
     globalThis.fetch = originalFetch;
   }

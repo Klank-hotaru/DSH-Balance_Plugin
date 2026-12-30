@@ -272,9 +272,10 @@ export async function listWorkspaceUsage(ctx, signal) {
   const rows = [];
   for (const workspace of workspaces) {
     signal?.throwIfAborted();
-    const mainDirectory = registry.environments.mainDirectory(workspace.defaultEnvironmentId);
+    let mainDirectory = '';
     let tokens = null;
     try {
+      mainDirectory = registry.environments.mainDirectory(workspace.defaultEnvironmentId);
       let total = 0;
       for (const sessionId of workspace.sessionIds) {
         signal?.throwIfAborted();
