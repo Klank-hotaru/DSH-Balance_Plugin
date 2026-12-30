@@ -49,6 +49,7 @@ export function apply(ctx) {
       () => webServer.register({
         kind: 'exact',
         path: BALANCE_ROUTE,
+        auth: 'required',
         handler: createBalanceRouteHandler(service),
       }),
       'balance-usage: balance route',
@@ -57,6 +58,7 @@ export function apply(ctx) {
       () => webServer.register({
         kind: 'exact',
         path: WORKSPACES_ROUTE,
+        auth: 'required',
         handler: createWorkspacesRouteHandler(service),
       }),
       'balance-usage: workspaces route',

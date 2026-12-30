@@ -307,6 +307,46 @@ test('route handler hides unexpected service failures', async () => {
   assert.equal(res.body.includes(SECRET), false);
 });
 
+test('never logs or returns the API key when lookup or route fails', async () => {
+  const original = {};
+  const messages = [];
+  for (const name of ['log', 'info', 'warn', 'error']) {
+    original[name] = console[name];
+    console[name] = (...args) => {
+      messages.push(args.join(' '));
+    };
+  }
+  try {
+    const credentialFailure = createContext(async () => {
+      throw new Error(`credential lookup ${SECRET}`);
+    });
+    const unavailable = await fetchOfficialBalance(credentialFailure);
+    assert.deepEqual(unavailable, { status: CREDENTIAL_STATUS.UNAVAILABLE });
+
+    const upstreamFailure = await withFetch(async () => createResponse({
+      ok: false,
+      status: 503,
+      payload: { error: SECRET },
+    }), () => fetchOfficialBalance(configuredContext()));
+    assert.deepEqual(upstreamFailure, { status: BALANCE_STATUS.SERVER_ERROR });
+
+    const handler = createBalanceRouteHandler({
+      async getBalance() {
+        throw new Error(`route failure ${SECRET}`);
+      },
+    });
+    const res = createResponseRecorder();
+    await handler({ method: 'GET' }, res);
+    assert.equal(res.body.includes(SECRET), false);
+    assert.deepEqual(JSON.parse(res.body), { status: 'unavailable' });
+
+    assert.equal(messages.length, 0);
+    assert.equal(JSON.stringify([unavailable, upstreamFailure]).includes(SECRET), false);
+  } finally {
+    for (const name of Object.keys(original)) console[name] = original[name];
+  }
+});
+
 test('Host entry registers the balance service and a protected Web route', () => {
   const provided = [];
   const routes = [];
@@ -349,10 +389,10 @@ test('Host entry registers the balance service and a protected Web route', () =>
   assert.equal(routes.length, 2);
   assert.equal(routes[0].kind, 'exact');
   assert.equal(routes[0].path, BALANCE_ROUTE);
-  assert.equal(routes[0].auth, undefined);
+  assert.equal(routes[0].auth, 'required');
   assert.equal(typeof routes[0].handler, 'function');
   assert.equal(routes[1].kind, 'exact');
   assert.equal(routes[1].path, WORKSPACES_ROUTE);
-  assert.equal(routes[1].auth, undefined);
+  assert.equal(routes[1].auth, 'required');
   assert.equal(typeof routes[1].handler, 'function');
 });

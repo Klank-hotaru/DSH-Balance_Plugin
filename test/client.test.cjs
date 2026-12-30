@@ -746,6 +746,7 @@ test('store coalesces concurrent balance loads and rereads after completion', as
     assert.equal(calls[0].init.credentials, 'same-origin');
     assert.equal(calls[0].init.cache, 'no-store');
     assert.equal(calls[0].init.headers.accept, 'application/json');
+    assert.deepEqual(Object.keys(calls[0].init.headers), ['accept']);
 
     await injected.loadBalance();
     const reread = injected.hooks.balance.getSnapshot();
@@ -1084,6 +1085,7 @@ test('store loads workspaces and keeps the last snapshot on refresh failure', as
     assert.equal(calls[0].init.credentials, 'same-origin');
     assert.equal(calls[0].init.cache, 'no-store');
     assert.equal(calls[0].init.headers.accept, 'application/json');
+    assert.deepEqual(Object.keys(calls[0].init.headers), ['accept']);
 
     mode = 'success';
     await injected.loadWorkspaces();
@@ -1178,6 +1180,22 @@ test('navigation icon is decorative and uses the requested size', () => {
   assert.equal(tree.props['aria-hidden'], true);
   assert.equal(tree.props.focusable, false);
   assert.equal(tree.children.length, 2);
+});
+
+test('client never resolves credentials or uses persistent storage', () => {
+  const source = fs.readFileSync(path.join(root, 'client.js'), 'utf8');
+  for (const token of [
+    'deepseekAuth',
+    'credentialStatus',
+    'authorization',
+    'Bearer',
+    'localStorage',
+    'sessionStorage',
+    'indexedDB',
+    'console.',
+  ]) {
+    assert.equal(source.includes(token), false, token);
+  }
 });
 
 test('bundle manifest, patch, and display resources are complete', async () => {

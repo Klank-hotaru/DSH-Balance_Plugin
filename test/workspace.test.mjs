@@ -566,6 +566,85 @@ test('returns unavailable when workspace services are missing', async () => {
   assert.deepEqual(await listWorkspaceUsage(registryOnly), { status: 'unavailable' });
 });
 
+test('workspace usage only reads membership, sessions, and projections', async () => {
+  const accessed = [];
+  const mutations = [];
+  const forbid = (name) => () => {
+    mutations.push(name);
+    throw new Error(`unexpected mutation: ${name}`);
+  };
+  const workspace = {
+    ...createWorkspace('w1', 'alpha', 'e1', ['s1']),
+    setTitle: forbid('setTitle'),
+    attachSession: forbid('attachSession'),
+    insertSessionBefore: forbid('insertSessionBefore'),
+    detachSession: forbid('detachSession'),
+  };
+  const registry = {
+    list() {
+      return [workspace];
+    },
+    environments: {
+      mainDirectory() {
+        return 'C:\\code\\alpha';
+      },
+    },
+    create: forbid('create'),
+    delete: forbid('delete'),
+    insertBefore: forbid('insertBefore'),
+    archiveSession: forbid('archiveSession'),
+    archiveAllSessions: forbid('archiveAllSessions'),
+    unarchiveSession: forbid('unarchiveSession'),
+    pinSession: forbid('pinSession'),
+    unpinSession: forbid('unpinSession'),
+    deleteSession: forbid('deleteSession'),
+  };
+  const query = {
+    async observeSession(sessionId) {
+      return {
+        header: { id: sessionId, isSeeded: false },
+        inheritedEventCount: 0,
+        events: [],
+        data: { sessionId },
+        [Symbol.dispose]() {},
+      };
+    },
+  };
+  const projections = {
+    getProjections() {
+      return {
+        values: { tokenUsage: usage(1, 2, 3, 4) },
+        meta: {
+          tokenUsage: { seq: 1, stateVersion: 3, registered: true, error: false },
+        },
+        asOfSeq: 1,
+      };
+    },
+    register: forbid('register'),
+    onChanged: forbid('onChanged'),
+    onEventChanged: forbid('onEventChanged'),
+  };
+  const ctx = {
+    get(name) {
+      accessed.push(name);
+      if (name === 'workspaceRegistry') return registry;
+      if (name === 'sessionQuery') return query;
+      if (name === 'sessionProjections') return projections;
+      throw new Error(`unexpected service access: ${name}`);
+    },
+  };
+
+  const result = await listWorkspaceUsage(ctx);
+
+  assert.equal(result.workspaces[0].tokens, 10);
+  assert.deepEqual(accessed, [
+    'workspaceRegistry',
+    'sessionQuery',
+    'sessionProjections',
+  ]);
+  assert.deepEqual(mutations, []);
+});
+
 function createResponseRecorder() {
   return {
     statusCode: 0,
