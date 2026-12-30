@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
-    const { useEffect } = React;
+    const { useEffect, useRef } = React;
     const LOCALE_NAMESPACE = 'balanceUsage';
     const SECTION_ID = 'balance-usage';
     const BALANCE_ENDPOINT = '/api/dsh-balance-usage/balance';
@@ -14,12 +14,26 @@ window.__ModuleLoader__.load({
         title: 'API 余额与用量',
         'balance.title': 'API 余额',
         'balance.loading': '正在读取 API 余额…',
-        'balance.unavailable': '暂时无法读取 API 余额。',
         'balance.available': '当前可用',
         'balance.insufficient': '当前余额不足以继续调用 API',
         'balance.updatedAt': '更新于 {time}',
         'balance.breakdown': '赠金 {granted} · 充值 {toppedUp}',
         'balance.empty': '暂无余额信息',
+        'balance.error.missing.title': '未配置 DeepSeek API Key',
+        'balance.error.missing.detail': '请在 DSH 的模型设置中配置官方 DeepSeek API Key。',
+        'balance.error.invalid.title': 'DeepSeek API Key 无效',
+        'balance.error.invalid.detail': '请在 DSH 的模型设置中检查或更新官方 DeepSeek API Key。',
+        'balance.error.unavailable.title': '暂时无法解析 DeepSeek API Key',
+        'balance.error.unavailable.detail': 'DSH 凭据服务暂不可用，请稍后重试或检查模型设置。',
+        'balance.error.network-error.title': '无法连接 DeepSeek 余额服务',
+        'balance.error.network-error.detail': '请检查网络连接后重试。',
+        'balance.error.server-error.title': 'DeepSeek 余额服务暂时不可用',
+        'balance.error.server-error.detail': '余额服务返回了错误，请稍后重试。',
+        'balance.error.invalid-response.title': 'DeepSeek 余额响应格式错误',
+        'balance.error.invalid-response.detail': '余额服务返回了无法识别的数据，请稍后重试。',
+        'balance.error.unknown.title': '暂时无法读取 API 余额',
+        'balance.error.unknown.detail': '请稍后重试。',
+        'balance.retry': '重试',
         'workspace.title': '工作区用量',
         'workspace.pending': '工作区用量尚未接入。',
       },
@@ -28,12 +42,26 @@ window.__ModuleLoader__.load({
         title: 'API balance and usage',
         'balance.title': 'API balance',
         'balance.loading': 'Loading API balance…',
-        'balance.unavailable': 'The API balance is temporarily unavailable.',
         'balance.available': 'Available',
         'balance.insufficient': 'Insufficient balance to continue calling the API',
         'balance.updatedAt': 'Updated at {time}',
         'balance.breakdown': 'Granted {granted} · Topped up {toppedUp}',
         'balance.empty': 'No balance information',
+        'balance.error.missing.title': 'DeepSeek API key not configured',
+        'balance.error.missing.detail': 'Set the official DeepSeek API key in DSH model settings.',
+        'balance.error.invalid.title': 'DeepSeek API key is invalid',
+        'balance.error.invalid.detail': 'Check the DeepSeek API key in DSH model settings.',
+        'balance.error.unavailable.title': 'Cannot resolve the DeepSeek API key',
+        'balance.error.unavailable.detail': 'DSH credentials are unavailable. Try again later.',
+        'balance.error.network-error.title': 'Cannot reach the DeepSeek balance service',
+        'balance.error.network-error.detail': 'Check your network connection and try again.',
+        'balance.error.server-error.title': 'The DeepSeek balance service is unavailable',
+        'balance.error.server-error.detail': 'The service returned an error. Try again later.',
+        'balance.error.invalid-response.title': 'The DeepSeek balance response is malformed',
+        'balance.error.invalid-response.detail': 'Unrecognized response data. Try again later.',
+        'balance.error.unknown.title': 'The API balance is temporarily unavailable',
+        'balance.error.unknown.detail': 'Try again later.',
+        'balance.retry': 'Retry',
         'workspace.title': 'Workspace usage',
         'workspace.pending': 'Workspace usage is not connected yet.',
       },
@@ -53,6 +81,17 @@ window.__ModuleLoader__.load({
       CAD: 'C$',
       INR: '₹',
     });
+
+    const BALANCE_ERROR_REASONS = Object.freeze([
+      'missing',
+      'invalid',
+      'unavailable',
+      'network-error',
+      'server-error',
+      'invalid-response',
+    ]);
+    const MONEY_PATTERN = /^-?\d+(?:\.\d+)?$/u;
+    const CURRENCY_PATTERN = /^[A-Z]{3}$/u;
 
     const pageStyle = {
       display: 'flex',
@@ -155,6 +194,38 @@ window.__ModuleLoader__.load({
       fontWeight: 500,
       color: 'var(--dsw-alias-state-warn-primary)',
     };
+    const errorBodyStyle = {
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'flex-start',
+      gap: '8px',
+      minWidth: 0,
+    };
+    const errorTitleStyle = {
+      margin: 0,
+      fontSize: '14px',
+      lineHeight: '22px',
+      fontWeight: 500,
+      color: 'var(--dsw-alias-label-primary)',
+    };
+    const errorDetailStyle = {
+      margin: 0,
+      fontSize: '13px',
+      lineHeight: '22px',
+      color: 'var(--dsw-alias-label-secondary)',
+    };
+    const retryButtonStyle = {
+      marginTop: '2px',
+      padding: '6px 14px',
+      border: '1px solid var(--dsw-alias-border-l2)',
+      borderRadius: '8px',
+      background: 'var(--dsw-alias-bg-layer-1)',
+      color: 'var(--dsw-alias-label-primary)',
+      fontSize: '13px',
+      lineHeight: '20px',
+      fontFamily: 'inherit',
+      cursor: 'pointer',
+    };
 
     function BalanceUsageIcon({ size }) {
       const edge = typeof size === 'number' ? size : 16;
@@ -221,6 +292,34 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function isBalanceEntry(value) {
+      return value !== null
+        && typeof value === 'object'
+        && typeof value.currency === 'string'
+        && CURRENCY_PATTERN.test(value.currency)
+        && typeof value.totalBalance === 'string'
+        && MONEY_PATTERN.test(value.totalBalance)
+        && typeof value.grantedBalance === 'string'
+        && MONEY_PATTERN.test(value.grantedBalance)
+        && typeof value.toppedUpBalance === 'string'
+        && MONEY_PATTERN.test(value.toppedUpBalance);
+    }
+
+    function isBalanceSnapshot(payload) {
+      return typeof payload.updatedAt === 'string'
+        && Number.isFinite(Date.parse(payload.updatedAt))
+        && typeof payload.isAvailable === 'boolean'
+        && Array.isArray(payload.balances)
+        && payload.balances.every(isBalanceEntry);
+    }
+
+    function balanceFailureReason(response, payload) {
+      if (typeof payload.status === 'string' && payload.status !== 'ok') {
+        return payload.status;
+      }
+      return response.ok ? 'invalid-response' : 'server-error';
+    }
+
     function renderBalances(balances, t, locale) {
       if (balances.length === 0) {
         return h('p', { style: secondaryTextStyle }, t('balance.empty'));
@@ -253,7 +352,22 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function renderBalanceState(state, t, locale) {
+    function renderBalanceError(reason, t, onRetry) {
+      const key = BALANCE_ERROR_REASONS.includes(reason) ? reason : 'unknown';
+      return h(
+        'div',
+        { style: errorBodyStyle },
+        h('p', { style: errorTitleStyle }, t(`balance.error.${key}.title`)),
+        h('p', { style: errorDetailStyle }, t(`balance.error.${key}.detail`)),
+        h(
+          'button',
+          { type: 'button', style: retryButtonStyle, onClick: onRetry },
+          t('balance.retry'),
+        ),
+      );
+    }
+
+    function renderBalanceState(state, t, locale, onRetry) {
       if (state?.phase === 'ready') {
         const data = state.data;
         const updatedTime = formatUpdatedAt(data.updatedAt, locale);
@@ -278,7 +392,7 @@ window.__ModuleLoader__.load({
         );
       }
       if (state?.phase === 'error') {
-        return h('p', { style: secondaryTextStyle }, t('balance.unavailable'));
+        return renderBalanceError(state.reason, t, onRetry);
       }
       return h('p', { style: secondaryTextStyle }, t('balance.loading'));
     }
@@ -289,6 +403,7 @@ window.__ModuleLoader__.load({
 
     function BalanceUsagePage({ t, useBalance, loadBalance }) {
       const balanceState = useBalance(selectBalanceState);
+      const statusRef = useRef(null);
       useEffect(() => {
         const controller = new AbortController();
         void loadBalance(controller.signal);
@@ -297,6 +412,10 @@ window.__ModuleLoader__.load({
         };
       }, [loadBalance]);
       const locale = currentLocale();
+      const retryBalance = () => {
+        statusRef.current?.focus();
+        void loadBalance();
+      };
       return h(
         'div',
         { style: pageStyle },
@@ -307,8 +426,14 @@ window.__ModuleLoader__.load({
           h('h3', { style: sectionTitleStyle }, t('balance.title')),
           h(
             'div',
-            { role: 'status', 'aria-live': 'polite', style: { minWidth: 0 } },
-            renderBalanceState(balanceState, t, locale),
+            {
+              ref: statusRef,
+              tabIndex: -1,
+              role: 'status',
+              'aria-live': 'polite',
+              style: { minWidth: 0, outline: 'none' },
+            },
+            renderBalanceState(balanceState, t, locale, retryBalance),
           ),
         ),
         h(
@@ -356,18 +481,19 @@ window.__ModuleLoader__.load({
               payload = null;
             }
             if (signal?.aborted || current !== generation) return;
-            if (payload === null || typeof payload !== 'object') {
-              setState({ phase: 'error', reason: 'network-error' });
+            if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+              setState({
+                phase: 'error',
+                reason: response.ok ? 'invalid-response' : 'server-error',
+              });
               return;
             }
             if (!response.ok || payload.status !== 'ok') {
-              let reason = 'network-error';
-              if (typeof payload.status === 'string' && payload.status !== 'ok') {
-                reason = payload.status;
-              } else if (!response.ok) {
-                reason = 'server-error';
-              }
-              setState({ phase: 'error', reason });
+              setState({ phase: 'error', reason: balanceFailureReason(response, payload) });
+              return;
+            }
+            if (!isBalanceSnapshot(payload)) {
+              setState({ phase: 'error', reason: 'invalid-response' });
               return;
             }
             setState({ phase: 'ready', data: payload });

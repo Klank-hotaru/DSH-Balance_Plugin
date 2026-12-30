@@ -38,6 +38,9 @@ function createPlugin(documentLanguage = null) {
       return { type, props: props ?? {}, children };
     },
     useEffect() {},
+    useRef(initial) {
+      return { current: initial };
+    },
   };
   const plugin = definition.factory((name) => {
     assert.equal(name, 'react');
@@ -115,11 +118,26 @@ function collectText(node) {
   return '';
 }
 
-function renderSection(runtime, section, state) {
+function findNodes(node, type, matches = []) {
+  if (Array.isArray(node)) {
+    for (const item of node) findNodes(item, type, matches);
+    return matches;
+  }
+  if (node !== null && typeof node === 'object') {
+    if (node.type === type) matches.push(node);
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) findNodes(child, type, matches);
+    }
+  }
+  return matches;
+}
+
+function renderSection(runtime, section, state, props = {}) {
   return section.component({
     t: runtime.locale.bind('balanceUsage'),
     useBalance: (selector) => selector(state),
     loadBalance: async () => {},
+    ...props,
   });
 }
 
@@ -246,10 +264,15 @@ test('formats amounts with the document locale decimal separator', () => {
   assert.match(text, /€1\.234,56/);
 });
 
-test('shows insufficient, empty, and error balance states without fake zero values', () => {
+test('shows loading, insufficient, and empty balance states without fake zero values', () => {
   const { plugin } = createPlugin();
   const runtime = createRuntime(plugin);
   const section = runtime.find('settings.section');
+
+  const loadingText = collectText(renderSection(runtime, section, { phase: 'loading' }));
+  assert.match(loadingText, /正在读取 API 余额/);
+  assert.equal(/[¥$€£₩]/.test(loadingText), false);
+
   const emptyState = {
     phase: 'ready',
     data: {
@@ -264,12 +287,60 @@ test('shows insufficient, empty, and error balance states without fake zero valu
   assert.match(emptyText, /当前余额不足以继续调用 API/);
   assert.match(emptyText, /暂无余额信息/);
   assert.equal(emptyText.includes('当前可用'), false);
+});
 
-  const errorText = collectText(renderSection(runtime, section, {
+test('shows distinct balance failure states with a keyboard-accessible retry', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const cases = [
+    ['missing', /未配置 DeepSeek API Key/, /DSH 的模型设置/],
+    ['invalid', /DeepSeek API Key 无效/, /DSH 的模型设置/],
+    ['unavailable', /暂时无法解析 DeepSeek API Key/, /凭据服务暂不可用/],
+    ['network-error', /无法连接 DeepSeek 余额服务/, /网络连接/],
+    ['server-error', /DeepSeek 余额服务暂时不可用/, /余额服务返回了错误/],
+    ['invalid-response', /DeepSeek 余额响应格式错误/, /无法识别的数据/],
+    ['something-new', /暂时无法读取 API 余额/, /请稍后重试/],
+  ];
+
+  for (const [reason, title, detail] of cases) {
+    let loads = 0;
+    const page = renderSection(runtime, section, { phase: 'error', reason }, {
+      loadBalance: async () => {
+        loads += 1;
+      },
+    });
+    const text = collectText(page);
+    assert.match(text, title, reason);
+    assert.match(text, detail, reason);
+    assert.equal(/[¥$€£₩]/.test(text), false, reason);
+    const [button] = findNodes(page, 'button');
+    const statusRegion = findNodes(page, 'div')
+      .find((node) => node.props.role === 'status');
+    assert.ok(button, reason);
+    assert.ok(statusRegion, reason);
+    assert.equal(statusRegion.props.tabIndex, -1, reason);
+    assert.equal(button.props.type, 'button', reason);
+    assert.equal(button.children[0], '重试', reason);
+    let focusCalls = 0;
+    statusRegion.props.ref.current = {
+      focus() {
+        focusCalls += 1;
+      },
+    };
+    button.props.onClick();
+    assert.equal(loads, 1, reason);
+    assert.equal(focusCalls, 1, reason);
+  }
+
+  runtime.setLocale('en');
+  const enText = collectText(renderSection(runtime, section, {
     phase: 'error',
     reason: 'missing',
   }));
-  assert.match(errorText, /暂时无法读取 API 余额/);
+  assert.match(enText, /DeepSeek API key not configured/);
+  assert.match(enText, /DSH model settings/);
+  assert.match(enText, /Retry/);
 });
 
 test('store loads balance from the Host route and ignores late responses', async () => {
@@ -349,6 +420,145 @@ test('store loads balance from the Host route and ignores late responses', async
     const errorState = injected.hooks.balance.getSnapshot();
     assert.equal(errorState.phase, 'error');
     assert.equal(errorState.reason, 'missing');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('store maps route failures and malformed payloads to explicit reasons', async () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const injected = section.options.inject();
+  const originalFetch = globalThis.fetch;
+  const scenarios = [
+    ['missing', { ok: true, status: 200, payload: { status: 'missing' } }],
+    ['invalid', { ok: true, status: 200, payload: { status: 'invalid' } }],
+    ['network-error', { ok: true, status: 200, payload: { status: 'network-error' } }],
+    ['server-error', { ok: false, status: 500, payload: { status: 'server-error' } }],
+    ['invalid-response', { ok: true, status: 200, payload: { status: 'invalid-response' } }],
+    ['unavailable', { ok: false, status: 500, payload: { status: 'unavailable' } }],
+    ['server-error', { ok: false, status: 502, jsonError: new Error('bad gateway') }],
+    ['invalid-response', { ok: true, status: 200, jsonError: new Error('bad json') }],
+    ['invalid-response', { ok: true, status: 200, payload: null }],
+    ['invalid-response', { ok: true, status: 200, payload: [] }],
+    ['invalid-response', { ok: true, status: 200, payload: { status: 'ok' } }],
+    [
+      'invalid-response',
+      {
+        ok: true,
+        status: 200,
+        payload: {
+          status: 'ok',
+          isAvailable: true,
+          balances: [{ currency: 'CNY' }],
+          updatedAt: '2026-12-30T02:30:00.000Z',
+        },
+      },
+    ],
+    [
+      'invalid-response',
+      {
+        ok: true,
+        status: 200,
+        payload: {
+          status: 'ok',
+          isAvailable: true,
+          balances: [{
+            currency: 'CNY',
+            totalBalance: 'abc',
+            grantedBalance: '0.00',
+            toppedUpBalance: '1.00',
+          }],
+          updatedAt: '2026-12-30T02:30:00.000Z',
+        },
+      },
+    ],
+    [
+      'invalid-response',
+      {
+        ok: true,
+        status: 200,
+        payload: {
+          status: 'ok',
+          isAvailable: true,
+          balances: [{
+            currency: 'CNY',
+            totalBalance: '1.00',
+            grantedBalance: '0.00',
+            toppedUpBalance: '1.00',
+          }],
+          updatedAt: 'not-a-date',
+        },
+      },
+    ],
+  ];
+
+  try {
+    for (const [reason, scenario] of scenarios) {
+      globalThis.fetch = async () => ({
+        ok: scenario.ok,
+        status: scenario.status,
+        async json() {
+          if (scenario.jsonError !== undefined) throw scenario.jsonError;
+          return scenario.payload;
+        },
+      });
+      await injected.loadBalance();
+      const state = injected.hooks.balance.getSnapshot();
+      assert.equal(state.phase, 'error', reason);
+      assert.equal(state.reason, reason);
+    }
+
+    globalThis.fetch = async () => {
+      throw new Error('offline');
+    };
+    await injected.loadBalance();
+    const offline = injected.hooks.balance.getSnapshot();
+    assert.equal(offline.phase, 'error');
+    assert.equal(offline.reason, 'network-error');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('store shows loading while a retry is pending instead of stale data', async () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const injected = section.options.inject();
+  const originalFetch = globalThis.fetch;
+  let release;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    if (calls === 1) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ status: 'network-error' }),
+      };
+    }
+    return new Promise((resolve) => {
+      release = resolve;
+    });
+  };
+  try {
+    await injected.loadBalance();
+    const failed = injected.hooks.balance.getSnapshot();
+    assert.equal(failed.phase, 'error');
+    assert.equal(failed.reason, 'network-error');
+    const pending = injected.loadBalance();
+    assert.equal(injected.hooks.balance.getSnapshot().phase, 'loading');
+    release({
+      ok: true,
+      status: 200,
+      json: async () => ({ status: 'invalid' }),
+    });
+    await pending;
+    const retried = injected.hooks.balance.getSnapshot();
+    assert.equal(retried.phase, 'error');
+    assert.equal(retried.reason, 'invalid');
   } finally {
     globalThis.fetch = originalFetch;
   }

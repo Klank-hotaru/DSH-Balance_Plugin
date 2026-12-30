@@ -120,6 +120,28 @@ test('does not call the network without a usable official API key', async () => 
     });
     const invalid = await fetchOfficialBalance(invalidContext);
     assert.deepEqual(invalid, { status: CREDENTIAL_STATUS.INVALID });
+
+    const unresolvedContext = createContext(async () => {
+      const error = new Error('route settings failed');
+      error.code = 'UNRESOLVED_CONNECTION';
+      throw error;
+    });
+    const unresolved = await fetchOfficialBalance(unresolvedContext);
+    assert.deepEqual(unresolved, { status: CREDENTIAL_STATUS.UNAVAILABLE });
+
+    const missingService = await fetchOfficialBalance({
+      get() {
+        return undefined;
+      },
+    });
+    assert.deepEqual(missingService, { status: CREDENTIAL_STATUS.UNAVAILABLE });
+
+    const failingContext = createContext(async () => {
+      throw new Error(`credential store failed ${SECRET}`);
+    });
+    const failed = await fetchOfficialBalance(failingContext);
+    assert.deepEqual(failed, { status: CREDENTIAL_STATUS.UNAVAILABLE });
+    assert.equal(JSON.stringify(failed).includes(SECRET), false);
   });
   assert.equal(calls, 0);
 });
@@ -154,6 +176,19 @@ test('maps server and network failures without leaking request data', async () =
   }, () => fetchOfficialBalance(configuredContext()));
   assert.deepEqual(network, { status: BALANCE_STATUS.NETWORK_ERROR });
   assert.equal(JSON.stringify(network).includes(SECRET), false);
+});
+
+test('maps an aborted request to a network failure', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  let requestAborted = false;
+  const result = await withFetch(async (url, init) => {
+    requestAborted = init.signal.aborted;
+    throw init.signal.reason;
+  }, () => fetchOfficialBalance(configuredContext(), controller.signal));
+
+  assert.equal(requestAborted, true);
+  assert.deepEqual(result, { status: BALANCE_STATUS.NETWORK_ERROR });
 });
 
 test('rejects malformed responses and invalid JSON', async () => {
