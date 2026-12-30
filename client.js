@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
     const LOCALE_NAMESPACE = 'balanceUsage';
     const SECTION_ID = 'balance-usage';
     const BALANCE_ENDPOINT = '/api/dsh-balance-usage/balance';
+    const WORKSPACES_ENDPOINT = '/api/dsh-balance-usage/workspaces';
 
     const dictionaries = {
       zh: {
@@ -35,7 +36,13 @@ window.__ModuleLoader__.load({
         'balance.error.unknown.detail': '请稍后重试。',
         'balance.retry': '重试',
         'workspace.title': '工作区用量',
-        'workspace.pending': '工作区用量尚未接入。',
+        'workspace.loading': '正在读取工作区用量…',
+        'workspace.empty': '尚无工作区',
+        'workspace.error.title': '暂时无法读取工作区用量',
+        'workspace.error.detail': 'DSH 工作区数据暂不可用，请稍后重试。',
+        'workspace.tokens': '{count} tokens',
+        'workspace.unavailable': '暂不可用',
+        'workspace.updatedAt': '更新于 {time}',
       },
       en: {
         nav: 'API balance & usage',
@@ -63,7 +70,13 @@ window.__ModuleLoader__.load({
         'balance.error.unknown.detail': 'Try again later.',
         'balance.retry': 'Retry',
         'workspace.title': 'Workspace usage',
-        'workspace.pending': 'Workspace usage is not connected yet.',
+        'workspace.loading': 'Loading workspace usage…',
+        'workspace.empty': 'No workspaces yet',
+        'workspace.error.title': 'Workspace usage is temporarily unavailable',
+        'workspace.error.detail': 'DSH workspace data is unavailable. Try again later.',
+        'workspace.tokens': '{count} tokens',
+        'workspace.unavailable': 'Unavailable',
+        'workspace.updatedAt': 'Updated at {time}',
       },
     };
 
@@ -226,6 +239,57 @@ window.__ModuleLoader__.load({
       fontFamily: 'inherit',
       cursor: 'pointer',
     };
+    const workspaceStatusStyle = {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '4px',
+      minWidth: 0,
+    };
+    const workspaceListStyle = {
+      margin: 0,
+      padding: 0,
+      listStyle: 'none',
+      display: 'flex',
+      flexDirection: 'column',
+      minWidth: 0,
+    };
+    const workspaceRowStyle = {
+      display: 'flex',
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      gap: '8px',
+      padding: '10px 0',
+      borderBottom: '0.5px solid var(--dsw-alias-border-l1)',
+      minWidth: 0,
+    };
+    const workspaceIdentityStyle = {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '2px',
+      minWidth: 0,
+      flex: '1 1 180px',
+    };
+    const workspaceNameStyle = {
+      fontSize: '14px',
+      lineHeight: '22px',
+      color: 'var(--dsw-alias-label-primary)',
+      overflowWrap: 'anywhere',
+    };
+    const workspacePathStyle = {
+      fontSize: '12px',
+      lineHeight: '18px',
+      color: 'var(--dsw-alias-label-secondary)',
+      overflowWrap: 'anywhere',
+    };
+    const workspaceTokensStyle = {
+      fontSize: '13px',
+      lineHeight: '22px',
+      color: 'var(--dsw-alias-label-primary)',
+      fontVariantNumeric: 'tabular-nums',
+      overflowWrap: 'anywhere',
+    };
 
     function BalanceUsageIcon({ size }) {
       const edge = typeof size === 'number' ? size : 16;
@@ -292,6 +356,14 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function formatTokens(tokens, locale) {
+      try {
+        return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(tokens);
+      } catch {
+        return String(tokens);
+      }
+    }
+
     function isBalanceEntry(value) {
       return value !== null
         && typeof value === 'object'
@@ -313,7 +385,25 @@ window.__ModuleLoader__.load({
         && payload.balances.every(isBalanceEntry);
     }
 
-    function balanceFailureReason(response, payload) {
+    function isWorkspaceEntry(value) {
+      return value !== null
+        && typeof value === 'object'
+        && typeof value.id === 'string'
+        && value.id !== ''
+        && typeof value.title === 'string'
+        && typeof value.mainDirectory === 'string'
+        && (value.tokens === null
+          || (Number.isSafeInteger(value.tokens) && value.tokens >= 0));
+    }
+
+    function isWorkspaceSnapshot(payload) {
+      return typeof payload.updatedAt === 'string'
+        && Number.isFinite(Date.parse(payload.updatedAt))
+        && Array.isArray(payload.workspaces)
+        && payload.workspaces.every(isWorkspaceEntry);
+    }
+
+    function remoteFailureReason(response, payload) {
       if (typeof payload.status === 'string' && payload.status !== 'ok') {
         return payload.status;
       }
@@ -401,16 +491,110 @@ window.__ModuleLoader__.load({
       return state;
     }
 
-    function BalanceUsagePage({ t, useBalance, loadBalance }) {
+    function duplicateWorkspaceTitles(workspaces) {
+      const counts = new Map();
+      for (const workspace of workspaces) {
+        counts.set(workspace.title, (counts.get(workspace.title) ?? 0) + 1);
+      }
+      return new Set(
+        [...counts.entries()]
+          .filter(([, count]) => count > 1)
+          .map(([title]) => title),
+      );
+    }
+
+    function renderWorkspaceList(workspaces, t, locale) {
+      if (workspaces.length === 0) {
+        return h('p', { style: secondaryTextStyle }, t('workspace.empty'));
+      }
+      const duplicates = duplicateWorkspaceTitles(workspaces);
+      return h(
+        'ul',
+        { style: workspaceListStyle },
+        workspaces.map((workspace) => h(
+          'li',
+          { key: workspace.id, style: workspaceRowStyle },
+          h(
+            'div',
+            { style: workspaceIdentityStyle },
+            h('span', { style: workspaceNameStyle }, workspace.title),
+            duplicates.has(workspace.title) && workspace.mainDirectory !== ''
+              ? h('span', { style: workspacePathStyle }, workspace.mainDirectory)
+              : null,
+          ),
+          h(
+            'span',
+            { style: workspaceTokensStyle },
+            workspace.tokens === null
+              ? t('workspace.unavailable')
+              : t('workspace.tokens', {
+                count: formatTokens(workspace.tokens, locale),
+              }),
+          ),
+        )),
+      );
+    }
+
+    function renderWorkspaceStatus(state, t, locale) {
+      if (state?.phase === 'ready') {
+        const data = state.data;
+        const updatedTime = formatUpdatedAt(data.updatedAt, locale);
+        if (data.workspaces.length === 0) {
+          return h(
+            'div',
+            { style: workspaceStatusStyle },
+            h('p', { style: secondaryTextStyle }, t('workspace.empty')),
+            updatedTime === ''
+              ? null
+              : h('p', { style: secondaryTextStyle }, t('workspace.updatedAt', {
+                time: updatedTime,
+              })),
+          );
+        }
+        return updatedTime === ''
+          ? null
+          : h('p', { style: secondaryTextStyle }, t('workspace.updatedAt', {
+            time: updatedTime,
+          }));
+      }
+      if (state?.phase === 'error') {
+        return h(
+          'div',
+          { style: errorBodyStyle },
+          h('p', { style: errorTitleStyle }, t('workspace.error.title')),
+          h('p', { style: errorDetailStyle }, t('workspace.error.detail')),
+        );
+      }
+      return h('p', { style: secondaryTextStyle }, t('workspace.loading'));
+    }
+
+    function renderWorkspaceContent(state, t, locale) {
+      if (state?.phase !== 'ready' || state.data.workspaces.length === 0) return null;
+      return renderWorkspaceList(state.data.workspaces, t, locale);
+    }
+
+    function selectWorkspaceState(state) {
+      return state;
+    }
+
+    function BalanceUsagePage({
+      t,
+      useBalance,
+      useWorkspaces,
+      loadBalance,
+      loadWorkspaces,
+    }) {
       const balanceState = useBalance(selectBalanceState);
+      const workspaceState = useWorkspaces(selectWorkspaceState);
       const statusRef = useRef(null);
       useEffect(() => {
         const controller = new AbortController();
         void loadBalance(controller.signal);
+        void loadWorkspaces(controller.signal);
         return () => {
           controller.abort();
         };
-      }, [loadBalance]);
+      }, [loadBalance, loadWorkspaces]);
       const locale = currentLocale();
       const retryBalance = () => {
         statusRef.current?.focus();
@@ -440,12 +624,17 @@ window.__ModuleLoader__.load({
           'section',
           { style: sectionStyle },
           h('h3', { style: sectionTitleStyle }, t('workspace.title')),
-          h('p', { style: secondaryTextStyle }, t('workspace.pending')),
+          h(
+            'div',
+            { role: 'status', 'aria-live': 'polite', style: { minWidth: 0 } },
+            renderWorkspaceStatus(workspaceState, t, locale),
+          ),
+          renderWorkspaceContent(workspaceState, t, locale),
         ),
       );
     }
 
-    function createBalanceStore() {
+    function createRemoteStore(endpoint, isValidSnapshot) {
       let state = { phase: 'loading' };
       let generation = 0;
       const listeners = new Set();
@@ -468,7 +657,7 @@ window.__ModuleLoader__.load({
           const current = generation;
           if (state.phase !== 'loading') setState({ phase: 'loading' });
           try {
-            const response = await fetch(BALANCE_ENDPOINT, {
+            const response = await fetch(endpoint, {
               headers: { accept: 'application/json' },
               cache: 'no-store',
               credentials: 'same-origin',
@@ -489,10 +678,10 @@ window.__ModuleLoader__.load({
               return;
             }
             if (!response.ok || payload.status !== 'ok') {
-              setState({ phase: 'error', reason: balanceFailureReason(response, payload) });
+              setState({ phase: 'error', reason: remoteFailureReason(response, payload) });
               return;
             }
-            if (!isBalanceSnapshot(payload)) {
+            if (!isValidSnapshot(payload)) {
               setState({ phase: 'error', reason: 'invalid-response' });
               return;
             }
@@ -513,11 +702,14 @@ window.__ModuleLoader__.load({
           'balance-usage: dictionaries',
         );
         const t = ctx.locale.bind(LOCALE_NAMESPACE);
-        const balanceStore = createBalanceStore();
+        const balanceStore = createRemoteStore(BALANCE_ENDPOINT, isBalanceSnapshot);
+        const workspaceStore = createRemoteStore(WORKSPACES_ENDPOINT, isWorkspaceSnapshot);
         const loadBalance = (signal) => balanceStore.load(signal);
+        const loadWorkspaces = (signal) => workspaceStore.load(signal);
         const injected = () => ({
-          hooks: { balance: balanceStore },
+          hooks: { balance: balanceStore, workspaces: workspaceStore },
           loadBalance,
+          loadWorkspaces,
         });
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',

@@ -10,6 +10,7 @@ import {
   normalizeBalanceResponse,
 } from '../host/deepseek-balance.js';
 import { CREDENTIAL_STATUS } from '../host/deepseek-credential.js';
+import { WORKSPACES_ROUTE } from '../host/workspace-usage.js';
 
 const SECRET = 'sk-test-secret-must-not-leak';
 const BALANCE_ENDPOINT = 'https://api.deepseek.com/user/balance';
@@ -344,9 +345,14 @@ test('Host entry registers the balance service and a protected Web route', () =>
   assert.ok(service);
   assert.equal(typeof service.value.credentialStatus, 'function');
   assert.equal(typeof service.value.getBalance, 'function');
-  assert.equal(routes.length, 1);
+  assert.equal(typeof service.value.listWorkspaces, 'function');
+  assert.equal(routes.length, 2);
   assert.equal(routes[0].kind, 'exact');
   assert.equal(routes[0].path, BALANCE_ROUTE);
   assert.equal(routes[0].auth, undefined);
   assert.equal(typeof routes[0].handler, 'function');
+  assert.equal(routes[1].kind, 'exact');
+  assert.equal(routes[1].path, WORKSPACES_ROUTE);
+  assert.equal(routes[1].auth, undefined);
+  assert.equal(typeof routes[1].handler, 'function');
 });

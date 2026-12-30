@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "API balance and usage",
-    "description": "Shows the DeepSeek API balance in Settings with per-currency totals, breakdown, availability, and update time. Workspace token usage is not connected yet."
+    "description": "Shows the DeepSeek API balance in Settings with per-currency totals, breakdown, availability, and update time, plus cumulative token usage for each workspace."
   }
 }

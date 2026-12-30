@@ -133,11 +133,15 @@ function findNodes(node, type, matches = []) {
 }
 
 function renderSection(runtime, section, state, props = {}) {
+  const { workspaceState, ...rest } = props;
+  const effectiveWorkspaceState = workspaceState ?? { phase: 'loading' };
   return section.component({
     t: runtime.locale.bind('balanceUsage'),
     useBalance: (selector) => selector(state),
+    useWorkspaces: (selector) => selector(effectiveWorkspaceState),
     loadBalance: async () => {},
-    ...props,
+    loadWorkspaces: async () => {},
+    ...rest,
   });
 }
 
@@ -166,6 +170,10 @@ test('client registers one settings section and its matching icon', () => {
   assert.equal(section.options.label(), 'API 余额与用量');
   assert.equal(typeof section.component, 'function');
   assert.equal(typeof icon.component, 'function');
+  const injected = section.options.inject();
+  assert.equal(typeof injected.loadWorkspaces, 'function');
+  assert.equal(typeof injected.hooks.workspaces.getSnapshot, 'function');
+  assert.equal(typeof injected.hooks.workspaces.subscribe, 'function');
 });
 
 test('section label and page copy follow the active locale', () => {
@@ -185,7 +193,7 @@ test('section label and page copy follow the active locale', () => {
   const zhText = collectText(zhPage);
   assert.match(zhText, /API 余额/);
   assert.match(zhText, /正在读取 API 余额/);
-  assert.match(zhText, /工作区用量尚未接入/);
+  assert.match(zhText, /正在读取工作区用量/);
 
   runtime.setLocale('en');
   assert.equal(section.options.label(), 'API balance & usage');
@@ -193,7 +201,7 @@ test('section label and page copy follow the active locale', () => {
   assert.equal(enPage.children[0].children[0], 'API balance and usage');
   const enText = collectText(enPage);
   assert.match(enText, /Loading API balance/);
-  assert.match(enText, /Workspace usage is not connected yet/);
+  assert.match(enText, /Loading workspace usage/);
 });
 
 test('renders every currency with total, breakdown, availability, and update time', () => {
@@ -341,6 +349,134 @@ test('shows distinct balance failure states with a keyboard-accessible retry', (
   assert.match(enText, /DeepSeek API key not configured/);
   assert.match(enText, /DSH model settings/);
   assert.match(enText, /Retry/);
+});
+
+test('renders workspaces in order with exact tokens and duplicate-title paths', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const page = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: {
+      phase: 'ready',
+      data: {
+        status: 'ok',
+        updatedAt: '2026-12-30T02:30:00.000Z',
+        workspaces: [
+          {
+            id: 'w1',
+            title: 'my-project',
+            mainDirectory: 'C:\\code\\my-project',
+            tokens: 12345678,
+          },
+          {
+            id: 'w2',
+            title: 'docs',
+            mainDirectory: 'C:\\code\\docs-a',
+            tokens: 0,
+          },
+          {
+            id: 'w3',
+            title: 'docs',
+            mainDirectory: 'C:\\code\\docs-b',
+            tokens: 3100000,
+          },
+        ],
+      },
+    },
+  });
+  const text = collectText(page);
+  assert.match(text, /12,345,678 tokens/);
+  assert.match(text, /3,100,000 tokens/);
+  assert.match(text, /0 tokens/);
+  assert.match(text, /C:\\code\\docs-a/);
+  assert.match(text, /C:\\code\\docs-b/);
+  assert.equal(text.includes('C:\\code\\my-project'), false);
+  assert.match(text, /更新于 \d{1,2}:\d{2}/);
+
+  const rows = findNodes(page, 'li');
+  assert.equal(rows.length, 3);
+  const statusRegions = findNodes(page, 'div')
+    .filter((node) => node.props.role === 'status');
+  assert.ok(statusRegions.length >= 2);
+  for (const region of statusRegions) {
+    assert.equal(findNodes(region, 'li').length, 0);
+  }
+  assert.match(collectText(rows[0]), /^my-project\s+12,345,678 tokens$/);
+  assert.match(collectText(rows[1]), /^docs C:\\code\\docs-a 0 tokens$/);
+  assert.match(collectText(rows[2]), /^docs C:\\code\\docs-b 3,100,000 tokens$/);
+});
+
+test('shows workspace loading, empty, unavailable, and error states', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const ready = (data) => ({ phase: 'ready', data });
+  const base = {
+    status: 'ok',
+    updatedAt: '2026-12-30T02:30:00.000Z',
+  };
+
+  const loadingText = collectText(renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: { phase: 'loading' },
+  }));
+  assert.match(loadingText, /正在读取工作区用量/);
+  assert.equal(loadingText.includes('0 tokens'), false);
+
+  const emptyText = collectText(renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: ready({ ...base, workspaces: [] }),
+  }));
+  assert.match(emptyText, /尚无工作区/);
+
+  const unavailableText = collectText(renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: ready({
+      ...base,
+      workspaces: [{
+        id: 'w1',
+        title: 'broken',
+        mainDirectory: 'C:\\code\\broken',
+        tokens: null,
+      }],
+    }),
+  }));
+  assert.match(unavailableText, /broken/);
+  assert.match(unavailableText, /暂不可用/);
+  assert.equal(unavailableText.includes('0 tokens'), false);
+
+  const errorText = collectText(renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: { phase: 'error', reason: 'unavailable' },
+  }));
+  assert.match(errorText, /暂时无法读取工作区用量/);
+  assert.match(errorText, /工作区数据暂不可用/);
+
+  runtime.setLocale('en');
+  const enText = collectText(renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: ready({ ...base, workspaces: [] }),
+  }));
+  assert.match(enText, /No workspaces yet/);
+  assert.match(enText, /Updated at/);
+});
+
+test('formats workspace token totals with the document locale grouping', () => {
+  const { plugin } = createPlugin('de-DE');
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const text = collectText(renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: {
+      phase: 'ready',
+      data: {
+        status: 'ok',
+        updatedAt: '2026-12-30T02:30:00.000Z',
+        workspaces: [{
+          id: 'w1',
+          title: 'Projekt',
+          mainDirectory: '/repo/projekt',
+          tokens: 12345678,
+        }],
+      },
+    },
+  }));
+
+  assert.match(text, /12\.345\.678 tokens/);
 });
 
 test('store loads balance from the Host route and ignores late responses', async () => {
@@ -559,6 +695,73 @@ test('store shows loading while a retry is pending instead of stale data', async
     const retried = injected.hooks.balance.getSnapshot();
     assert.equal(retried.phase, 'error');
     assert.equal(retried.reason, 'invalid');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('store loads workspaces from the Host route and rejects malformed payloads', async () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const injected = section.options.inject();
+  assert.equal(typeof injected.loadWorkspaces, 'function');
+  assert.equal(typeof injected.hooks.workspaces.getSnapshot, 'function');
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: 'ok',
+        updatedAt: '2026-12-30T02:30:00.000Z',
+        workspaces: [{
+          id: 'w1',
+          title: 'alpha',
+          mainDirectory: '/repo/alpha',
+          tokens: 42,
+        }],
+      }),
+    };
+  };
+
+  try {
+    await injected.loadWorkspaces();
+    const state = injected.hooks.workspaces.getSnapshot();
+    assert.equal(state.phase, 'ready');
+    assert.equal(state.data.workspaces[0].tokens, 42);
+    assert.equal(calls[0].url, '/api/dsh-balance-usage/workspaces');
+    assert.equal(calls[0].init.credentials, 'same-origin');
+    assert.equal(calls[0].init.cache, 'no-store');
+    assert.equal(calls[0].init.headers.accept, 'application/json');
+
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: 'ok',
+        updatedAt: 'not-a-date',
+        workspaces: [{ id: 'w1' }],
+      }),
+    });
+    await injected.loadWorkspaces();
+    const invalid = injected.hooks.workspaces.getSnapshot();
+    assert.equal(invalid.phase, 'error');
+    assert.equal(invalid.reason, 'invalid-response');
+
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 500,
+      async json() {
+        throw new Error('not json');
+      },
+    });
+    await injected.loadWorkspaces();
+    const failed = injected.hooks.workspaces.getSnapshot();
+    assert.equal(failed.phase, 'error');
+    assert.equal(failed.reason, 'server-error');
   } finally {
     globalThis.fetch = originalFetch;
   }

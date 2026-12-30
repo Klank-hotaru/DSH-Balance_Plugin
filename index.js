@@ -5,6 +5,11 @@ import {
   fetchOfficialBalance,
 } from './host/deepseek-balance.js';
 import { resolveOfficialCredential } from './host/deepseek-credential.js';
+import {
+  WORKSPACES_ROUTE,
+  createWorkspacesRouteHandler,
+  listWorkspaceUsage,
+} from './host/workspace-usage.js';
 
 /**
  * Create the Host service behind the settings page.
@@ -12,6 +17,7 @@ import { resolveOfficialCredential } from './host/deepseek-credential.js';
  * @returns {{
  *   credentialStatus: (signal?: AbortSignal) => Promise<string>,
  *   getBalance: (signal?: AbortSignal) => Promise<object>,
+ *   listWorkspaces: (signal?: AbortSignal) => Promise<object>,
  * }} Host service.
  */
 export function createBalanceUsageService(ctx) {
@@ -22,6 +28,9 @@ export function createBalanceUsageService(ctx) {
     },
     async getBalance(signal) {
       return fetchOfficialBalance(ctx, signal);
+    },
+    async listWorkspaces(signal) {
+      return listWorkspaceUsage(ctx, signal);
     },
   };
 }
@@ -43,6 +52,14 @@ export function apply(ctx) {
         handler: createBalanceRouteHandler(service),
       }),
       'balance-usage: balance route',
+    );
+    webCtx.effect(
+      () => webServer.register({
+        kind: 'exact',
+        path: WORKSPACES_ROUTE,
+        handler: createWorkspacesRouteHandler(service),
+      }),
+      'balance-usage: workspaces route',
     );
   });
 }

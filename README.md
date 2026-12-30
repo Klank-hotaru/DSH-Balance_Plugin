@@ -4,7 +4,7 @@ DeepSeek Harness 插件：在设置中提供“API 余额与用量”页面入�
 
 ## 当前范围
 
-当前实现 PRD 的 FR-01 至 FR-04：
+当前实现 PRD 的 FR-01 至 FR-05：
 
 - 在设置导航新增一个独立的 `settings.section` 页面，标题为“API 余额与用量”。
 - 导航使用本插件自己的图标，不替换或接管任何现有设置项。
@@ -14,7 +14,11 @@ DeepSeek Harness 插件：在设置中提供“API 余额与用量”页面入�
 - 凭据只释放到 `https://api.deepseek.com` 官方域名；自定义或第三方 API 地址不会套用余额接口能力。
 - Host 通过官方余额接口查询 API 余额；设置页按币种展示总额、赠金/充值构成、可用状态和更新时间，不合并币种、不做费用估算。
 - 余额状态覆盖加载中、未配置 API Key、凭据无效、DSH 凭据不可用、网络或服务端失败和响应格式错误；失败时不显示为 0，也不回退到账号余额，并提供可键盘触发的重试。
-- 显式刷新与工作区列表、汇总等能力尚未接入，见 `PRD.md` 的 FR-05 至 FR-10。
+- 设置页按 `workspaceRegistry` 顺序展示全部工作区，每行显示名称与累计 Token；同名工作区分别成行，
+  必要时显示主目录加以区分，无工作区时显示空状态。
+- 工作区累计 Token 按 PRD 3.3 口径汇总各成员会话的 `tokenUsage` 四项之和，排除 Fork 继承的历史；
+  单个工作区读取失败时该行显示“暂不可用”，不展示不完整总数。
+- 页面级显式刷新等剩余能力尚未接入，见 `PRD.md` 的 FR-07 至 FR-10。
 
 ## 安装与使用
 
@@ -29,14 +33,17 @@ npm test
 node --check client.js
 node --check index.js
 node --check host/deepseek-credential.js
+node --check host/workspace-usage.js
 ```
 
 插件结构：
 
-- `index.js`：Host 入口，提供 `balanceUsage` Host 服务及脱敏的凭据状态。
+- `index.js`：Host 入口，提供 `balanceUsage` Host 服务（余额、工作区用量与脱敏凭据状态）。
 - `host/deepseek-credential.js`：通过 `ctx.deepseekAuth` 解析官方 API Key，固定请求官方余额接口域名。
 - `host/deepseek-balance.js`：请求并校验官方余额响应，提供受保护的 Host API 路由。
-- `client.js`：Client 入口，注册 `settings.section` 与 `settings.section.icon`，加载并展示多币种余额及其状态。
+- `host/workspace-usage.js`：读取工作区注册表与 `tokenUsage` 投影，汇总工作区累计 Token，提供 Host API 路由。
+- `client.js`：Client 入口，注册 `settings.section` 与 `settings.section.icon`，加载并展示多币种余额与工作区列表。
 - `cordis.patch.yml`：Bundle 补丁，插入 `balance-usage` 插件行。
 - `icon.svg`、`locale/*.json`：插件管理器展示资源。
-- `test/client.test.cjs`、`test/credential.test.mjs`、`test/balance.test.mjs`：入口注册、渲染、凭据解析与余额查询的单元测试。
+- `test/client.test.cjs`、`test/credential.test.mjs`、`test/balance.test.mjs`、`test/workspace.test.mjs`：
+  入口注册、渲染、凭据解析、余额查询与工作区汇总的单元测试。

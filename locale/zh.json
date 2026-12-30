@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "API 余额与用量",
-    "description": "在设置中查看 DeepSeek API 余额，包含多币种总额、余额构成、可用状态和更新时间。工作区 Token 用量尚未接入。"
+    "description": "在设置中查看 DeepSeek API 余额（多币种总额、余额构成、可用状态和更新时间）以及各工作区的累计 Token 用量。"
   }
 }
