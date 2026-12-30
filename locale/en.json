@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "API balance and usage",
+    "description": "Adds the “API balance and usage” page to Settings with its own icon. Balance and workspace token data are not connected yet."
+  }
+}

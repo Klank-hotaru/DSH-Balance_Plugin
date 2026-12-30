@@ -1,0 +1,10 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="balance-usage-coin" x1="9" y1="9" x2="27" y2="27" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6FB2EE" />
+      <stop offset="1" stop-color="#3E58D6" />
+    </linearGradient>
+  </defs>
+  <circle cx="18" cy="18" r="10" fill="url(#balance-usage-coin)" />
+  <path d="M13.2 22.2V19.2M18 22.2V16.5M22.8 22.2V13.8" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" />
+</svg>
