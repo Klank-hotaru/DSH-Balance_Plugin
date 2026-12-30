@@ -4,7 +4,7 @@ DeepSeek Harness 插件：在设置中提供“API 余额与用量”页面入�
 
 ## 当前范围
 
-当前实现 PRD 的 FR-01 与 FR-02：
+当前实现 PRD 的 FR-01、FR-02 与 FR-03：
 
 - 在设置导航新增一个独立的 `settings.section` 页面，标题为“API 余额与用量”。
 - 导航使用本插件自己的图标，不替换或接管任何现有设置项。
@@ -12,7 +12,8 @@ DeepSeek Harness 插件：在设置中提供“API 余额与用量”页面入�
 - Host 通过 DSH 的 `deepseekAuth` 只读解析现有官方 DeepSeek API Key，凭据可来自模型配置、
   凭据存储或环境变量；仅接受 API Key，不复用账号登录态，不新增密钥录入、复制或修改能力。
 - 凭据只释放到 `https://api.deepseek.com` 官方域名；自定义或第三方 API 地址不会套用余额接口能力。
-- 余额查询、余额状态、工作区汇总等能力尚未接入，见 `PRD.md` 的 FR-03 至 FR-10。
+- Host 通过官方余额接口查询 API 余额；设置页按币种展示总额、赠金/充值构成、可用状态和更新时间，不合并币种、不做费用估算。
+- 余额状态细分、显式刷新与工作区汇总等能力尚未接入，见 `PRD.md` 的 FR-04 至 FR-10。
 
 ## 安装与使用
 
@@ -33,7 +34,8 @@ node --check host/deepseek-credential.js
 
 - `index.js`：Host 入口，提供 `balanceUsage` Host 服务及脱敏的凭据状态。
 - `host/deepseek-credential.js`：通过 `ctx.deepseekAuth` 解析官方 API Key，固定请求官方余额接口域名。
-- `client.js`：Client 入口，注册 `settings.section` 与 `settings.section.icon`。
+- `host/deepseek-balance.js`：请求并校验官方余额响应，提供受保护的 Host API 路由。
+- `client.js`：Client 入口，注册 `settings.section` 与 `settings.section.icon`，加载并展示多币种余额。
 - `cordis.patch.yml`：Bundle 补丁，插入 `balance-usage` 插件行。
 - `icon.svg`、`locale/*.json`：插件管理器展示资源。
-- `test/client.test.cjs`、`test/credential.test.mjs`：入口注册、渲染与凭据解析的单元测试。
+- `test/client.test.cjs`、`test/credential.test.mjs`、`test/balance.test.mjs`：入口注册、渲染、凭据解析与余额查询的单元测试。

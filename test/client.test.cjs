@@ -10,7 +10,7 @@ const vm = require('node:vm');
 const root = path.resolve(__dirname, '..');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
-function loadDefinition() {
+function loadDefinition(documentLanguage = null) {
   let definition;
   const sandbox = {
     window: {
@@ -20,19 +20,24 @@ function loadDefinition() {
         },
       },
     },
+    fetch: (...args) => globalThis.fetch(...args),
   };
+  if (documentLanguage !== null) {
+    sandbox.document = { documentElement: { lang: documentLanguage } };
+  }
   const source = fs.readFileSync(path.join(root, 'client.js'), 'utf8');
   vm.runInNewContext(source, sandbox, { filename: 'client.js' });
   assert.ok(definition, 'client module must register itself');
   return definition;
 }
 
-function createPlugin() {
-  const definition = loadDefinition();
+function createPlugin(documentLanguage = null) {
+  const definition = loadDefinition(documentLanguage);
   const React = {
     createElement(type, props, ...children) {
       return { type, props: props ?? {}, children };
     },
+    useEffect() {},
   };
   const plugin = definition.factory((name) => {
     assert.equal(name, 'react');
@@ -55,7 +60,15 @@ function createRuntime(plugin) {
       };
     },
     bind(namespace) {
-      return (key) => dictionaries.get(namespace)?.[activeLocale]?.[key] ?? key;
+      return (key, params) => {
+        let text = dictionaries.get(namespace)?.[activeLocale]?.[key] ?? key;
+        if (params !== undefined) {
+          for (const [name, value] of Object.entries(params)) {
+            text = text.split(`{${name}}`).join(String(value));
+          }
+        }
+        return text;
+      };
     },
   };
   const ctx = {
@@ -91,6 +104,23 @@ function createRuntime(plugin) {
       return registrations.find((item) => item.options.name === slot);
     },
   };
+}
+
+function collectText(node) {
+  if (typeof node === 'string') return node;
+  if (Array.isArray(node)) return node.map(collectText).join(' ');
+  if (node !== null && typeof node === 'object' && Array.isArray(node.children)) {
+    return node.children.map(collectText).join(' ');
+  }
+  return '';
+}
+
+function renderSection(runtime, section, state) {
+  return section.component({
+    t: runtime.locale.bind('balanceUsage'),
+    useBalance: (selector) => selector(state),
+    loadBalance: async () => {},
+  });
 }
 
 test('client registers one settings section and its matching icon', () => {
@@ -132,15 +162,196 @@ test('section label and page copy follow the active locale', () => {
     Object.keys(dictionaries.en).sort().join(','),
   );
 
-  const zhPage = section.component({ t: runtime.locale.bind('balanceUsage') });
+  const zhPage = renderSection(runtime, section, { phase: 'loading' });
   assert.equal(zhPage.children[0].children[0], 'API 余额与用量');
-  assert.equal(zhPage.children[1].children[0], dictionaries.zh.intro);
+  const zhText = collectText(zhPage);
+  assert.match(zhText, /API 余额/);
+  assert.match(zhText, /正在读取 API 余额/);
+  assert.match(zhText, /工作区用量尚未接入/);
 
   runtime.setLocale('en');
   assert.equal(section.options.label(), 'API balance & usage');
-  const enPage = section.component({ t: runtime.locale.bind('balanceUsage') });
+  const enPage = renderSection(runtime, section, { phase: 'loading' });
   assert.equal(enPage.children[0].children[0], 'API balance and usage');
-  assert.equal(enPage.children[1].children[0], dictionaries.en.intro);
+  const enText = collectText(enPage);
+  assert.match(enText, /Loading API balance/);
+  assert.match(enText, /Workspace usage is not connected yet/);
+});
+
+test('renders every currency with total, breakdown, availability, and update time', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const state = {
+    phase: 'ready',
+    data: {
+      status: 'ok',
+      isAvailable: true,
+      balances: [
+        {
+          currency: 'CNY',
+          totalBalance: '23.41',
+          grantedBalance: '3.00',
+          toppedUpBalance: '20.41',
+        },
+        {
+          currency: 'USD',
+          totalBalance: '1234.5678',
+          grantedBalance: '0.00',
+          toppedUpBalance: '1234.5678',
+        },
+      ],
+      updatedAt: '2026-12-30T02:30:00.000Z',
+    },
+  };
+
+  const text = collectText(renderSection(runtime, section, state));
+  const balanceSection = renderSection(runtime, section, state).children[1];
+  const statusRegion = balanceSection.children[1];
+
+  assert.equal(statusRegion.props.role, 'status');
+  assert.equal(statusRegion.props['aria-live'], 'polite');
+  assert.match(text, /¥23\.41/);
+  assert.match(text, /\$1,234\.5678/);
+  assert.match(text, /CNY/);
+  assert.match(text, /USD/);
+  assert.match(text, /赠金 ¥3\.00 · 充值 ¥20\.41/);
+  assert.match(text, /赠金 \$0\.00 · 充值 \$1,234\.5678/);
+  assert.match(text, /当前可用/);
+  assert.match(text, /更新于 \d{1,2}:\d{2}/);
+  assert.equal(text.includes('1257.9778'), false);
+});
+
+test('formats amounts with the document locale decimal separator', () => {
+  const { plugin } = createPlugin('de-DE');
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const state = {
+    phase: 'ready',
+    data: {
+      status: 'ok',
+      isAvailable: true,
+      balances: [{
+        currency: 'EUR',
+        totalBalance: '1234.56',
+        grantedBalance: '0.00',
+        toppedUpBalance: '1234.56',
+      }],
+      updatedAt: '2026-12-30T02:30:00.000Z',
+    },
+  };
+
+  const text = collectText(renderSection(runtime, section, state));
+
+  assert.match(text, /€1\.234,56/);
+});
+
+test('shows insufficient, empty, and error balance states without fake zero values', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const emptyState = {
+    phase: 'ready',
+    data: {
+      status: 'ok',
+      isAvailable: false,
+      balances: [],
+      updatedAt: '2026-12-30T02:30:00.000Z',
+    },
+  };
+
+  const emptyText = collectText(renderSection(runtime, section, emptyState));
+  assert.match(emptyText, /当前余额不足以继续调用 API/);
+  assert.match(emptyText, /暂无余额信息/);
+  assert.equal(emptyText.includes('当前可用'), false);
+
+  const errorText = collectText(renderSection(runtime, section, {
+    phase: 'error',
+    reason: 'missing',
+  }));
+  assert.match(errorText, /暂时无法读取 API 余额/);
+});
+
+test('store loads balance from the Host route and ignores late responses', async () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const injected = section.options.inject();
+  assert.equal(typeof injected.loadBalance, 'function');
+  assert.equal(typeof injected.hooks.balance.getSnapshot, 'function');
+  assert.equal(typeof injected.hooks.balance.subscribe, 'function');
+
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  let releaseFirst;
+  const firstResponse = new Promise((resolve) => {
+    releaseFirst = resolve;
+  });
+  globalThis.fetch = (url, init) => {
+    calls.push({ url, init });
+    if (calls.length === 1) return firstResponse;
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: 'ok',
+        isAvailable: true,
+        balances: [{
+          currency: 'USD',
+          totalBalance: '10.50',
+          grantedBalance: '1.00',
+          toppedUpBalance: '9.50',
+        }],
+        updatedAt: '2026-12-30T02:30:00.000Z',
+      }),
+    });
+  };
+  try {
+    const firstLoad = injected.loadBalance();
+    const secondLoad = injected.loadBalance();
+    await secondLoad;
+    releaseFirst({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: 'ok',
+        isAvailable: true,
+        balances: [{
+          currency: 'CNY',
+          totalBalance: '23.41',
+          grantedBalance: '3.00',
+          toppedUpBalance: '20.41',
+        }],
+        updatedAt: '2026-12-30T02:30:00.000Z',
+      }),
+    });
+    await firstLoad;
+
+    const state = injected.hooks.balance.getSnapshot();
+    assert.equal(state.phase, 'ready');
+    assert.equal(state.data.balances[0].currency, 'USD');
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].url, '/api/dsh-balance-usage/balance');
+    assert.equal(calls[0].init.credentials, 'same-origin');
+    assert.equal(calls[0].init.cache, 'no-store');
+    assert.equal(calls[0].init.headers.accept, 'application/json');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ status: 'missing' }),
+  });
+  try {
+    await injected.loadBalance();
+    const errorState = injected.hooks.balance.getSnapshot();
+    assert.equal(errorState.phase, 'error');
+    assert.equal(errorState.reason, 'missing');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('navigation icon is decorative and uses the requested size', () => {

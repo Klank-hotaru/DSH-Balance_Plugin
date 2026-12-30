@@ -1,16 +1,27 @@
 /** Host half of the plugin; the Client module owns the settings page entry. */
+import {
+  BALANCE_ROUTE,
+  createBalanceRouteHandler,
+  fetchOfficialBalance,
+} from './host/deepseek-balance.js';
 import { resolveOfficialCredential } from './host/deepseek-credential.js';
 
 /**
- * Create the Host service that exposes sanitized official API-key status.
+ * Create the Host service behind the settings page.
  * @param {import('@deepseek-ai/cordis').Context} ctx - Host context.
- * @returns {{ credentialStatus: (signal?: AbortSignal) => Promise<string> }} Host service.
+ * @returns {{
+ *   credentialStatus: (signal?: AbortSignal) => Promise<string>,
+ *   getBalance: (signal?: AbortSignal) => Promise<object>,
+ * }} Host service.
  */
 export function createBalanceUsageService(ctx) {
   return {
     async credentialStatus(signal) {
       const { status } = await resolveOfficialCredential(ctx, signal);
       return status;
+    },
+    async getBalance(signal) {
+      return fetchOfficialBalance(ctx, signal);
     },
   };
 }
@@ -20,5 +31,18 @@ export function createBalanceUsageService(ctx) {
  * @param {import('@deepseek-ai/cordis').Context} ctx - Host context.
  */
 export function apply(ctx) {
-  ctx.provide('balanceUsage', createBalanceUsageService(ctx));
+  const service = createBalanceUsageService(ctx);
+  ctx.provide('balanceUsage', service);
+  ctx.inject(['webServer'], (webCtx) => {
+    const webServer = webCtx.get('webServer');
+    if (webServer === undefined) return;
+    webCtx.effect(
+      () => webServer.register({
+        kind: 'exact',
+        path: BALANCE_ROUTE,
+        handler: createBalanceRouteHandler(service),
+      }),
+      'balance-usage: balance route',
+    );
+  });
 }

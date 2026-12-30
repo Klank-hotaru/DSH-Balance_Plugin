@@ -127,7 +127,7 @@ test('Host service returns only a sanitized credential status', async () => {
 
   const status = await service.credentialStatus();
 
-  assert.deepEqual(Object.keys(service), ['credentialStatus']);
+  assert.deepEqual(Object.keys(service), ['credentialStatus', 'getBalance']);
   assert.equal(status, 'configured');
   assert.equal(JSON.stringify(status).includes(SECRET), false);
 
@@ -145,6 +145,7 @@ test('Host entry provides the balanceUsage service', () => {
     get() {
       return undefined;
     },
+    inject() {},
     provide(name, value) {
       provided = { name, value };
       return () => {};
@@ -155,4 +156,5 @@ test('Host entry provides the balanceUsage service', () => {
 
   assert.equal(provided.name, 'balanceUsage');
   assert.equal(typeof provided.value.credentialStatus, 'function');
+  assert.equal(typeof provided.value.getBalance, 'function');
 });
