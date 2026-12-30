@@ -997,11 +997,13 @@ window.__ModuleLoader__.load({
 
     function sumWorkspaceTokens(workspaces) {
       let total = 0n;
+      let counted = 0;
       for (const workspace of workspaces) {
-        if (workspace.tokens === null) return null;
+        if (workspace.tokens === null) continue;
         total += BigInt(workspace.tokens);
+        counted += 1;
       }
-      return total;
+      return counted === 0 ? null : total;
     }
 
     function renderWorkspaceTotal(state, t, locale, displayMode) {

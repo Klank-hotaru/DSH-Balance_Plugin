@@ -885,39 +885,73 @@ test('shows total usage across every workspace and keeps it independent of sorti
   assert.match(collectText(workspaceTotal(zeroPage)), /^总计用量\s+0 tokens$/u);
 });
 
-test('keeps total usage unavailable when any workspace total is unavailable', () => {
+test('sums available workspace tokens and skips unavailable rows', () => {
   const { plugin } = createPlugin();
   const runtime = createRuntime(plugin);
   const section = runtime.find('settings.section');
-  const page = renderSection(runtime, section, { phase: 'loading' }, {
+  const renderWith = (workspaces) => renderSection(runtime, section, { phase: 'loading' }, {
     workspaceState: {
       phase: 'ready',
-      data: workspacePayload([
-        {
-          id: 'w1',
-          title: 'alpha',
-          mainDirectory: '/repo/alpha',
-          tokens: 42,
-        },
-        {
-          id: 'w2',
-          title: 'broken',
-          mainDirectory: '/repo/broken',
-          tokens: null,
-        },
-        {
-          id: 'w3',
-          title: 'gamma',
-          mainDirectory: '/repo/gamma',
-          tokens: 100,
-        },
-      ]),
+      data: workspacePayload(workspaces),
     },
   });
+  const page = renderWith([
+    {
+      id: 'w1',
+      title: 'alpha',
+      mainDirectory: '/repo/alpha',
+      tokens: 42,
+    },
+    {
+      id: 'w2',
+      title: 'broken',
+      mainDirectory: '/repo/broken',
+      tokens: null,
+    },
+    {
+      id: 'w3',
+      title: 'gamma',
+      mainDirectory: '/repo/gamma',
+      tokens: 100,
+    },
+  ]);
 
-  assert.match(collectText(workspaceTotal(page)), /^总计用量 暂不可用$/u);
-  assert.equal(workspaceTotalTokenValue(page), undefined);
-  assert.equal(collectText(workspaceTotal(page)).includes('142'), false);
+  assert.match(collectText(workspaceTotal(page)), /^总计用量\s+142 tokens$/u);
+  assert.equal(collectText(workspaceTotalTokenValue(page)), '142');
+
+  const zeroPage = renderWith([
+    {
+      id: 'w1',
+      title: 'zero',
+      mainDirectory: '/repo/zero',
+      tokens: 0,
+    },
+    {
+      id: 'w2',
+      title: 'broken',
+      mainDirectory: '/repo/broken',
+      tokens: null,
+    },
+  ]);
+  assert.match(collectText(workspaceTotal(zeroPage)), /^总计用量\s+0 tokens$/u);
+
+  const unavailablePage = renderWith([
+    {
+      id: 'w1',
+      title: 'broken-a',
+      mainDirectory: '/repo/broken-a',
+      tokens: null,
+    },
+    {
+      id: 'w2',
+      title: 'broken-b',
+      mainDirectory: '/repo/broken-b',
+      tokens: null,
+    },
+  ]);
+  assert.match(collectText(workspaceTotal(unavailablePage)), /^总计用量 暂不可用$/u);
+  assert.equal(workspaceTotalTokenValue(unavailablePage), undefined);
+  assert.equal(collectText(workspaceTotal(unavailablePage)).includes('0 tokens'), false);
 });
 
 test('sums large workspace totals without losing integer precision', () => {
