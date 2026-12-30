@@ -13,8 +13,13 @@ window.__ModuleLoader__.load({
       zh: {
         nav: 'API 余额与用量',
         title: 'API 余额与用量',
+        refresh: '刷新',
+        refreshing: '刷新中…',
+        loading: '加载中…',
         'balance.title': 'API 余额',
         'balance.loading': '正在读取 API 余额…',
+        'balance.refreshing': '正在刷新余额…',
+        'balance.stale': '当前显示最近一次成功读取的数据。',
         'balance.available': '当前可用',
         'balance.insufficient': '当前余额不足以继续调用 API',
         'balance.updatedAt': '更新于 {time}',
@@ -37,6 +42,8 @@ window.__ModuleLoader__.load({
         'balance.retry': '重试',
         'workspace.title': '工作区用量',
         'workspace.loading': '正在读取工作区用量…',
+        'workspace.refreshing': '正在刷新工作区用量…',
+        'workspace.stale': '当前显示最近一次成功读取的工作区用量。',
         'workspace.empty': '尚无工作区',
         'workspace.error.title': '暂时无法读取工作区用量',
         'workspace.error.detail': 'DSH 工作区数据暂不可用，请稍后重试。',
@@ -47,8 +54,13 @@ window.__ModuleLoader__.load({
       en: {
         nav: 'API balance & usage',
         title: 'API balance and usage',
+        refresh: 'Refresh',
+        refreshing: 'Refreshing…',
+        loading: 'Loading…',
         'balance.title': 'API balance',
         'balance.loading': 'Loading API balance…',
+        'balance.refreshing': 'Refreshing balance…',
+        'balance.stale': 'Showing the last successfully loaded balance.',
         'balance.available': 'Available',
         'balance.insufficient': 'Insufficient balance to continue calling the API',
         'balance.updatedAt': 'Updated at {time}',
@@ -71,6 +83,8 @@ window.__ModuleLoader__.load({
         'balance.retry': 'Retry',
         'workspace.title': 'Workspace usage',
         'workspace.loading': 'Loading workspace usage…',
+        'workspace.refreshing': 'Refreshing workspace usage…',
+        'workspace.stale': 'Showing the last successfully loaded workspace usage.',
         'workspace.empty': 'No workspaces yet',
         'workspace.error.title': 'Workspace usage is temporarily unavailable',
         'workspace.error.detail': 'DSH workspace data is unavailable. Try again later.',
@@ -115,8 +129,17 @@ window.__ModuleLoader__.load({
       padding: '8px 0',
       color: 'var(--dsw-alias-label-primary)',
     };
+    const pageHeaderStyle = {
+      display: 'flex',
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: '12px',
+      minWidth: 0,
+    };
     const pageTitleStyle = {
-      margin: '0 0 -4px',
+      margin: 0,
       fontSize: '18px',
       lineHeight: '28px',
       fontWeight: 500,
@@ -227,7 +250,7 @@ window.__ModuleLoader__.load({
       lineHeight: '22px',
       color: 'var(--dsw-alias-label-secondary)',
     };
-    const retryButtonStyle = {
+    const actionButtonStyle = {
       marginTop: '2px',
       padding: '6px 14px',
       border: '1px solid var(--dsw-alias-border-l2)',
@@ -238,6 +261,11 @@ window.__ModuleLoader__.load({
       lineHeight: '20px',
       fontFamily: 'inherit',
       cursor: 'pointer',
+    };
+    const disabledActionButtonStyle = {
+      ...actionButtonStyle,
+      opacity: 0.6,
+      cursor: 'default',
     };
     const workspaceStatusStyle = {
       display: 'flex',
@@ -451,7 +479,7 @@ window.__ModuleLoader__.load({
         h('p', { style: errorDetailStyle }, t(`balance.error.${key}.detail`)),
         h(
           'button',
-          { type: 'button', style: retryButtonStyle, onClick: onRetry },
+          { type: 'button', style: actionButtonStyle, onClick: onRetry },
           t('balance.retry'),
         ),
       );
@@ -478,7 +506,14 @@ window.__ModuleLoader__.load({
                 time: updatedTime,
               })),
           ),
+          state.refreshing === true
+            ? h('p', { style: secondaryTextStyle }, t('balance.refreshing'))
+            : null,
+          state.reason !== undefined
+            ? h('p', { style: secondaryTextStyle }, t('balance.stale'))
+            : null,
           renderBalances(data.balances, t, locale),
+          state.reason !== undefined ? renderBalanceError(state.reason, t, onRetry) : null,
         );
       }
       if (state?.phase === 'error') {
@@ -535,36 +570,39 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function renderWorkspaceError(t) {
+      return h(
+        'div',
+        { style: errorBodyStyle },
+        h('p', { style: errorTitleStyle }, t('workspace.error.title')),
+        h('p', { style: errorDetailStyle }, t('workspace.error.detail')),
+      );
+    }
+
     function renderWorkspaceStatus(state, t, locale) {
       if (state?.phase === 'ready') {
         const data = state.data;
         const updatedTime = formatUpdatedAt(data.updatedAt, locale);
+        const children = [];
         if (data.workspaces.length === 0) {
-          return h(
-            'div',
-            { style: workspaceStatusStyle },
-            h('p', { style: secondaryTextStyle }, t('workspace.empty')),
-            updatedTime === ''
-              ? null
-              : h('p', { style: secondaryTextStyle }, t('workspace.updatedAt', {
-                time: updatedTime,
-              })),
-          );
+          children.push(h('p', { style: secondaryTextStyle }, t('workspace.empty')));
         }
-        return updatedTime === ''
-          ? null
-          : h('p', { style: secondaryTextStyle }, t('workspace.updatedAt', {
+        if (state.refreshing === true) {
+          children.push(h('p', { style: secondaryTextStyle }, t('workspace.refreshing')));
+        }
+        if (state.reason !== undefined) {
+          children.push(h('p', { style: secondaryTextStyle }, t('workspace.stale')));
+        }
+        if (updatedTime !== '') {
+          children.push(h('p', { style: secondaryTextStyle }, t('workspace.updatedAt', {
             time: updatedTime,
-          }));
+          })));
+        }
+        if (state.reason !== undefined) children.push(renderWorkspaceError(t));
+        if (children.length === 0) return null;
+        return h('div', { style: workspaceStatusStyle }, ...children);
       }
-      if (state?.phase === 'error') {
-        return h(
-          'div',
-          { style: errorBodyStyle },
-          h('p', { style: errorTitleStyle }, t('workspace.error.title')),
-          h('p', { style: errorDetailStyle }, t('workspace.error.detail')),
-        );
-      }
+      if (state?.phase === 'error') return renderWorkspaceError(t);
       return h('p', { style: secondaryTextStyle }, t('workspace.loading'));
     }
 
@@ -577,6 +615,10 @@ window.__ModuleLoader__.load({
       return state;
     }
 
+    function isBusyState(state) {
+      return state?.phase === 'loading' || state?.refreshing === true;
+    }
+
     function BalanceUsagePage({
       t,
       useBalance,
@@ -587,23 +629,48 @@ window.__ModuleLoader__.load({
       const balanceState = useBalance(selectBalanceState);
       const workspaceState = useWorkspaces(selectWorkspaceState);
       const statusRef = useRef(null);
+      const controllerRef = useRef(null);
       useEffect(() => {
         const controller = new AbortController();
+        controllerRef.current = controller;
         void loadBalance(controller.signal);
         void loadWorkspaces(controller.signal);
         return () => {
           controller.abort();
+          if (controllerRef.current === controller) controllerRef.current = null;
         };
       }, [loadBalance, loadWorkspaces]);
       const locale = currentLocale();
+      const busy = isBusyState(balanceState) || isBusyState(workspaceState);
+      const refreshing = balanceState?.refreshing === true || workspaceState?.refreshing === true;
+      const refreshAll = () => {
+        if (busy) return;
+        const signal = controllerRef.current?.signal;
+        void loadBalance(signal);
+        void loadWorkspaces(signal);
+      };
       const retryBalance = () => {
         statusRef.current?.focus();
-        void loadBalance();
+        void loadBalance(controllerRef.current?.signal);
       };
       return h(
         'div',
         { style: pageStyle },
-        h('h2', { style: pageTitleStyle }, t('title')),
+        h(
+          'div',
+          { style: pageHeaderStyle },
+          h('h2', { style: pageTitleStyle }, t('title')),
+          h(
+            'button',
+            {
+              type: 'button',
+              onClick: refreshAll,
+              'aria-disabled': busy,
+              style: busy ? disabledActionButtonStyle : actionButtonStyle,
+            },
+            t(busy ? (refreshing ? 'refreshing' : 'loading') : 'refresh'),
+          ),
+        ),
         h(
           'section',
           { style: sectionStyle },
@@ -637,11 +704,16 @@ window.__ModuleLoader__.load({
     function createRemoteStore(endpoint, isValidSnapshot) {
       let state = { phase: 'loading' };
       let generation = 0;
+      let inFlight = null;
+      let inFlightSignal;
       const listeners = new Set();
       const setState = (next) => {
         state = next;
         for (const listener of [...listeners]) listener();
       };
+      const failure = (previousData, reason) => previousData === undefined
+        ? { phase: 'error', reason }
+        : { phase: 'ready', data: previousData, reason };
       return {
         getSnapshot() {
           return state;
@@ -652,44 +724,62 @@ window.__ModuleLoader__.load({
             listeners.delete(listener);
           };
         },
-        async load(signal) {
+        load(signal) {
+          if (signal?.aborted === true) return Promise.resolve();
+          if (inFlight !== null && inFlightSignal?.aborted !== true) return inFlight;
           generation += 1;
           const current = generation;
-          if (state.phase !== 'loading') setState({ phase: 'loading' });
-          try {
-            const response = await fetch(endpoint, {
-              headers: { accept: 'application/json' },
-              cache: 'no-store',
-              credentials: 'same-origin',
-              signal,
-            });
-            let payload = null;
-            try {
-              payload = await response.json();
-            } catch {
-              payload = null;
-            }
-            if (signal?.aborted || current !== generation) return;
-            if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
-              setState({
-                phase: 'error',
-                reason: response.ok ? 'invalid-response' : 'server-error',
-              });
-              return;
-            }
-            if (!response.ok || payload.status !== 'ok') {
-              setState({ phase: 'error', reason: remoteFailureReason(response, payload) });
-              return;
-            }
-            if (!isValidSnapshot(payload)) {
-              setState({ phase: 'error', reason: 'invalid-response' });
-              return;
-            }
-            setState({ phase: 'ready', data: payload });
-          } catch {
-            if (signal?.aborted || current !== generation) return;
-            setState({ phase: 'error', reason: 'network-error' });
+          const previousData = state.data;
+          inFlightSignal = signal;
+          if (previousData !== undefined) {
+            setState({ phase: 'ready', data: previousData, refreshing: true });
+          } else if (state.phase !== 'loading' || state.refreshing === true) {
+            setState({ phase: 'loading' });
           }
+          const request = (async () => {
+            try {
+              const response = await fetch(endpoint, {
+                headers: { accept: 'application/json' },
+                cache: 'no-store',
+                credentials: 'same-origin',
+                signal,
+              });
+              let payload = null;
+              try {
+                payload = await response.json();
+              } catch {
+                payload = null;
+              }
+              if (signal?.aborted || current !== generation) return;
+              if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+                setState(failure(
+                  previousData,
+                  response.ok ? 'invalid-response' : 'server-error',
+                ));
+                return;
+              }
+              if (!response.ok || payload.status !== 'ok') {
+                setState(failure(previousData, remoteFailureReason(response, payload)));
+                return;
+              }
+              if (!isValidSnapshot(payload)) {
+                setState(failure(previousData, 'invalid-response'));
+                return;
+              }
+              setState({ phase: 'ready', data: payload });
+            } catch {
+              if (signal?.aborted || current !== generation) return;
+              setState(failure(previousData, 'network-error'));
+            }
+          })();
+          const tracked = request.finally(() => {
+            if (inFlight === tracked) {
+              inFlight = null;
+              inFlightSignal = undefined;
+            }
+          });
+          inFlight = tracked;
+          return tracked;
         },
       };
     }

@@ -21,6 +21,8 @@ function loadDefinition(documentLanguage = null) {
       },
     },
     fetch: (...args) => globalThis.fetch(...args),
+    AbortController: globalThis.AbortController,
+    AbortSignal: globalThis.AbortSignal,
   };
   if (documentLanguage !== null) {
     sandbox.document = { documentElement: { lang: documentLanguage } };
@@ -33,11 +35,14 @@ function loadDefinition(documentLanguage = null) {
 
 function createPlugin(documentLanguage = null) {
   const definition = loadDefinition(documentLanguage);
+  const effects = [];
   const React = {
     createElement(type, props, ...children) {
       return { type, props: props ?? {}, children };
     },
-    useEffect() {},
+    useEffect(callback) {
+      effects.push(callback);
+    },
     useRef(initial) {
       return { current: initial };
     },
@@ -46,7 +51,7 @@ function createPlugin(documentLanguage = null) {
     assert.equal(name, 'react');
     return React;
   });
-  return { definition, plugin };
+  return { definition, plugin, effects };
 }
 
 function createRuntime(plugin) {
@@ -145,6 +150,28 @@ function renderSection(runtime, section, state, props = {}) {
   });
 }
 
+function balancePayload(currency, totalBalance, grantedBalance, toppedUpBalance) {
+  return {
+    status: 'ok',
+    isAvailable: true,
+    balances: [{
+      currency,
+      totalBalance,
+      grantedBalance,
+      toppedUpBalance,
+    }],
+    updatedAt: '2026-12-30T02:30:00.000Z',
+  };
+}
+
+function workspacePayload(workspaces) {
+  return {
+    status: 'ok',
+    updatedAt: '2026-12-30T02:30:00.000Z',
+    workspaces,
+  };
+}
+
 test('client registers one settings section and its matching icon', () => {
   const { definition, plugin } = createPlugin();
   assert.equal(definition.id, manifest.name);
@@ -189,19 +216,21 @@ test('section label and page copy follow the active locale', () => {
   );
 
   const zhPage = renderSection(runtime, section, { phase: 'loading' });
-  assert.equal(zhPage.children[0].children[0], 'API 余额与用量');
+  assert.equal(zhPage.children[0].children[0].children[0], 'API 余额与用量');
   const zhText = collectText(zhPage);
   assert.match(zhText, /API 余额/);
   assert.match(zhText, /正在读取 API 余额/);
   assert.match(zhText, /正在读取工作区用量/);
+  assert.match(zhText, /加载中…/);
 
   runtime.setLocale('en');
   assert.equal(section.options.label(), 'API balance & usage');
   const enPage = renderSection(runtime, section, { phase: 'loading' });
-  assert.equal(enPage.children[0].children[0], 'API balance and usage');
+  assert.equal(enPage.children[0].children[0].children[0], 'API balance and usage');
   const enText = collectText(enPage);
   assert.match(enText, /Loading API balance/);
   assert.match(enText, /Loading workspace usage/);
+  assert.match(enText, /Loading…/);
 });
 
 test('renders every currency with total, breakdown, availability, and update time', () => {
@@ -322,7 +351,8 @@ test('shows distinct balance failure states with a keyboard-accessible retry', (
     assert.match(text, title, reason);
     assert.match(text, detail, reason);
     assert.equal(/[¥$€£₩]/.test(text), false, reason);
-    const [button] = findNodes(page, 'button');
+    const button = findNodes(page, 'button')
+      .find((node) => collectText(node) === '重试');
     const statusRegion = findNodes(page, 'div')
       .find((node) => node.props.role === 'status');
     assert.ok(button, reason);
@@ -349,6 +379,152 @@ test('shows distinct balance failure states with a keyboard-accessible retry', (
   assert.match(enText, /DeepSeek API key not configured/);
   assert.match(enText, /DSH model settings/);
   assert.match(enText, /Retry/);
+});
+
+test('page mounts with parallel loads and disables refresh while busy', () => {
+  const { plugin, effects } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const balanceSignals = [];
+  const workspaceSignals = [];
+  const page = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: { phase: 'loading' },
+    loadBalance: async (signal) => {
+      balanceSignals.push(signal);
+    },
+    loadWorkspaces: async (signal) => {
+      workspaceSignals.push(signal);
+    },
+  });
+
+  assert.equal(effects.length, 1);
+  const cleanup = effects[0]();
+  assert.equal(balanceSignals.length, 1);
+  assert.equal(workspaceSignals.length, 1);
+  assert.ok(balanceSignals[0] instanceof AbortSignal);
+  assert.equal(balanceSignals[0], workspaceSignals[0]);
+  assert.equal(balanceSignals[0].aborted, false);
+  cleanup();
+  assert.equal(balanceSignals[0].aborted, true);
+
+  const refresh = findNodes(page, 'button')
+    .find((node) => collectText(node) === '加载中…');
+  assert.ok(refresh);
+  assert.equal(refresh.props.type, 'button');
+  assert.equal(refresh.props['aria-disabled'], true);
+});
+
+test('refresh reloads balance and workspaces together', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const balanceSignals = [];
+  const workspaceSignals = [];
+  const page = renderSection(runtime, section, {
+    phase: 'ready',
+    data: balancePayload('CNY', '23.41', '3.00', '20.41'),
+  }, {
+    workspaceState: {
+      phase: 'ready',
+      data: workspacePayload([]),
+    },
+    loadBalance: async (signal) => {
+      balanceSignals.push(signal);
+    },
+    loadWorkspaces: async (signal) => {
+      workspaceSignals.push(signal);
+    },
+  });
+
+  const refresh = findNodes(page, 'button')
+    .find((node) => collectText(node) === '刷新');
+  assert.ok(refresh);
+  assert.equal(refresh.props['aria-disabled'], false);
+  refresh.props.onClick();
+  assert.equal(balanceSignals.length, 1);
+  assert.equal(workspaceSignals.length, 1);
+});
+
+test('refresh is ignored while a load is already running', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  let balanceLoads = 0;
+  let workspaceLoads = 0;
+  const page = renderSection(runtime, section, {
+    phase: 'ready',
+    data: balancePayload('CNY', '23.41', '3.00', '20.41'),
+    refreshing: true,
+  }, {
+    workspaceState: {
+      phase: 'ready',
+      data: workspacePayload([]),
+    },
+    loadBalance: async () => {
+      balanceLoads += 1;
+    },
+    loadWorkspaces: async () => {
+      workspaceLoads += 1;
+    },
+  });
+
+  const refresh = findNodes(page, 'button')
+    .find((node) => collectText(node) === '刷新中…');
+  assert.ok(refresh);
+  assert.equal(refresh.props['aria-disabled'], true);
+  refresh.props.onClick();
+  assert.equal(balanceLoads, 0);
+  assert.equal(workspaceLoads, 0);
+});
+
+test('keeps the last snapshot visible with refreshing and stale notices', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const balanceData = balancePayload('CNY', '23.41', '3.00', '20.41');
+  const workspaceData = workspacePayload([{
+    id: 'w1',
+    title: 'alpha',
+    mainDirectory: '/repo/alpha',
+    tokens: 42,
+  }]);
+  const refreshingPage = renderSection(runtime, section, {
+    phase: 'ready',
+    data: balanceData,
+    refreshing: true,
+  }, {
+    workspaceState: {
+      phase: 'ready',
+      data: workspaceData,
+      refreshing: true,
+    },
+  });
+  const refreshingText = collectText(refreshingPage);
+  assert.match(refreshingText, /¥23\.41/);
+  assert.match(refreshingText, /正在刷新余额/);
+  assert.match(refreshingText, /alpha/);
+  assert.match(refreshingText, /正在刷新工作区用量/);
+
+  const stalePage = renderSection(runtime, section, {
+    phase: 'ready',
+    data: balanceData,
+    reason: 'network-error',
+  }, {
+    workspaceState: {
+      phase: 'ready',
+      data: workspaceData,
+      reason: 'server-error',
+    },
+  });
+  const staleText = collectText(stalePage);
+  assert.match(staleText, /¥23\.41/);
+  assert.match(staleText, /当前显示最近一次成功读取的数据/);
+  assert.match(staleText, /无法连接 DeepSeek 余额服务/);
+  assert.match(staleText, /alpha/);
+  assert.match(staleText, /当前显示最近一次成功读取的工作区用量/);
+  assert.match(staleText, /暂时无法读取工作区用量/);
+  assert.ok(findNodes(stalePage, 'button')
+    .some((node) => collectText(node) === '重试'));
 });
 
 test('renders workspaces in order with exact tokens and duplicate-title paths', () => {
@@ -479,7 +655,7 @@ test('formats workspace token totals with the document locale grouping', () => {
   assert.match(text, /12\.345\.678 tokens/);
 });
 
-test('store loads balance from the Host route and ignores late responses', async () => {
+test('store coalesces concurrent balance loads and rereads after completion', async () => {
   const { plugin } = createPlugin();
   const runtime = createRuntime(plugin);
   const section = runtime.find('settings.section');
@@ -491,71 +667,181 @@ test('store loads balance from the Host route and ignores late responses', async
   const originalFetch = globalThis.fetch;
   const calls = [];
   let releaseFirst;
-  const firstResponse = new Promise((resolve) => {
-    releaseFirst = resolve;
-  });
   globalThis.fetch = (url, init) => {
     calls.push({ url, init });
-    if (calls.length === 1) return firstResponse;
+    if (calls.length === 1) {
+      return new Promise((resolve) => {
+        releaseFirst = resolve;
+      });
+    }
     return Promise.resolve({
       ok: true,
       status: 200,
-      json: async () => ({
-        status: 'ok',
-        isAvailable: true,
-        balances: [{
-          currency: 'USD',
-          totalBalance: '10.50',
-          grantedBalance: '1.00',
-          toppedUpBalance: '9.50',
-        }],
-        updatedAt: '2026-12-30T02:30:00.000Z',
-      }),
+      json: async () => balancePayload('CNY', '23.41', '3.00', '20.41'),
     });
   };
   try {
     const firstLoad = injected.loadBalance();
     const secondLoad = injected.loadBalance();
-    await secondLoad;
+    assert.equal(secondLoad, firstLoad);
+    assert.equal(calls.length, 1);
+    assert.equal(injected.hooks.balance.getSnapshot().phase, 'loading');
     releaseFirst({
       ok: true,
       status: 200,
-      json: async () => ({
-        status: 'ok',
-        isAvailable: true,
-        balances: [{
-          currency: 'CNY',
-          totalBalance: '23.41',
-          grantedBalance: '3.00',
-          toppedUpBalance: '20.41',
-        }],
-        updatedAt: '2026-12-30T02:30:00.000Z',
-      }),
+      json: async () => balancePayload('USD', '10.50', '1.00', '9.50'),
     });
-    await firstLoad;
+    await Promise.all([firstLoad, secondLoad]);
 
     const state = injected.hooks.balance.getSnapshot();
     assert.equal(state.phase, 'ready');
     assert.equal(state.data.balances[0].currency, 'USD');
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 1);
     assert.equal(calls[0].url, '/api/dsh-balance-usage/balance');
     assert.equal(calls[0].init.credentials, 'same-origin');
     assert.equal(calls[0].init.cache, 'no-store');
     assert.equal(calls[0].init.headers.accept, 'application/json');
+
+    await injected.loadBalance();
+    const reread = injected.hooks.balance.getSnapshot();
+    assert.equal(reread.phase, 'ready');
+    assert.equal(reread.data.balances[0].currency, 'CNY');
+    assert.equal(calls.length, 2);
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
 
-  globalThis.fetch = async () => ({
-    ok: true,
-    status: 200,
-    json: async () => ({ status: 'missing' }),
-  });
+test('store keeps the last successful snapshot while refreshing and after failure', async () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const injected = section.options.inject();
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  let releaseRefresh;
+  globalThis.fetch = () => {
+    calls += 1;
+    if (calls === 1) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => balancePayload('USD', '10.50', '1.00', '9.50'),
+      });
+    }
+    if (calls === 2) {
+      return new Promise((resolve) => {
+        releaseRefresh = resolve;
+      });
+    }
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: async () => balancePayload('CNY', '23.41', '3.00', '20.41'),
+    });
+  };
   try {
     await injected.loadBalance();
-    const errorState = injected.hooks.balance.getSnapshot();
-    assert.equal(errorState.phase, 'error');
-    assert.equal(errorState.reason, 'missing');
+    const pending = injected.loadBalance();
+    const refreshing = injected.hooks.balance.getSnapshot();
+    assert.equal(refreshing.phase, 'ready');
+    assert.equal(refreshing.refreshing, true);
+    assert.equal(refreshing.data.balances[0].currency, 'USD');
+
+    releaseRefresh({
+      ok: true,
+      status: 200,
+      json: async () => ({ status: 'network-error' }),
+    });
+    await pending;
+    const stale = injected.hooks.balance.getSnapshot();
+    assert.equal(stale.phase, 'ready');
+    assert.equal(stale.reason, 'network-error');
+    assert.equal(stale.data.balances[0].currency, 'USD');
+    assert.equal(stale.refreshing, undefined);
+
+    const retry = injected.loadBalance();
+    const retrying = injected.hooks.balance.getSnapshot();
+    assert.equal(retrying.refreshing, true);
+    assert.equal(retrying.reason, undefined);
+    await retry;
+    const fresh = injected.hooks.balance.getSnapshot();
+    assert.equal(fresh.phase, 'ready');
+    assert.equal(fresh.reason, undefined);
+    assert.equal(fresh.data.balances[0].currency, 'CNY');
+    assert.equal(calls, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('store ignores a late response after its load signal is aborted', async () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const injected = section.options.inject();
+  const originalFetch = globalThis.fetch;
+  let release;
+  globalThis.fetch = () => new Promise((resolve) => {
+    release = resolve;
+  });
+  const controller = new AbortController();
+  try {
+    const pending = injected.loadBalance(controller.signal);
+    controller.abort();
+    release({
+      ok: true,
+      status: 200,
+      json: async () => balancePayload('USD', '10.50', '1.00', '9.50'),
+    });
+    await pending;
+    const state = injected.hooks.balance.getSnapshot();
+    assert.equal(state.phase, 'loading');
+    assert.equal(state.data, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('store starts a fresh request when the previous signal was aborted', async () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const injected = section.options.inject();
+  const originalFetch = globalThis.fetch;
+  let releaseFirst;
+  let calls = 0;
+  globalThis.fetch = () => {
+    calls += 1;
+    if (calls === 1) {
+      return new Promise((resolve) => {
+        releaseFirst = resolve;
+      });
+    }
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: async () => balancePayload('CNY', '23.41', '3.00', '20.41'),
+    });
+  };
+  const first = new AbortController();
+  const second = new AbortController();
+  try {
+    const oldLoad = injected.loadBalance(first.signal);
+    first.abort();
+    const newLoad = injected.loadBalance(second.signal);
+    assert.notEqual(newLoad, oldLoad);
+    await newLoad;
+    assert.equal(injected.hooks.balance.getSnapshot().data.balances[0].currency, 'CNY');
+    assert.equal(calls, 2);
+
+    releaseFirst({
+      ok: true,
+      status: 200,
+      json: async () => balancePayload('USD', '10.50', '1.00', '9.50'),
+    });
+    await oldLoad;
+    assert.equal(injected.hooks.balance.getSnapshot().data.balances[0].currency, 'CNY');
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -658,7 +944,7 @@ test('store maps route failures and malformed payloads to explicit reasons', asy
   }
 });
 
-test('store shows loading while a retry is pending instead of stale data', async () => {
+test('store shows loading when retrying without a previous snapshot', async () => {
   const { plugin } = createPlugin();
   const runtime = createRuntime(plugin);
   const section = runtime.find('settings.section');
@@ -700,7 +986,7 @@ test('store shows loading while a retry is pending instead of stale data', async
   }
 });
 
-test('store loads workspaces from the Host route and rejects malformed payloads', async () => {
+test('store loads workspaces and keeps the last snapshot on refresh failure', async () => {
   const { plugin } = createPlugin();
   const runtime = createRuntime(plugin);
   const section = runtime.find('settings.section');
@@ -709,59 +995,64 @@ test('store loads workspaces from the Host route and rejects malformed payloads'
   assert.equal(typeof injected.hooks.workspaces.getSnapshot, 'function');
   const originalFetch = globalThis.fetch;
   const calls = [];
+  let mode = 'invalid';
   globalThis.fetch = async (url, init) => {
     calls.push({ url, init });
+    if (mode === 'invalid') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: 'ok',
+          updatedAt: 'not-a-date',
+          workspaces: [{ id: 'w1' }],
+        }),
+      };
+    }
+    if (mode === 'failure') {
+      return {
+        ok: false,
+        status: 500,
+        async json() {
+          throw new Error('not json');
+        },
+      };
+    }
     return {
       ok: true,
       status: 200,
-      json: async () => ({
-        status: 'ok',
-        updatedAt: '2026-12-30T02:30:00.000Z',
-        workspaces: [{
-          id: 'w1',
-          title: 'alpha',
-          mainDirectory: '/repo/alpha',
-          tokens: 42,
-        }],
-      }),
+      json: async () => workspacePayload([{
+        id: 'w1',
+        title: 'alpha',
+        mainDirectory: '/repo/alpha',
+        tokens: 42,
+      }]),
     };
   };
 
   try {
     await injected.loadWorkspaces();
-    const state = injected.hooks.workspaces.getSnapshot();
-    assert.equal(state.phase, 'ready');
-    assert.equal(state.data.workspaces[0].tokens, 42);
+    const invalid = injected.hooks.workspaces.getSnapshot();
+    assert.equal(invalid.phase, 'error');
+    assert.equal(invalid.reason, 'invalid-response');
     assert.equal(calls[0].url, '/api/dsh-balance-usage/workspaces');
     assert.equal(calls[0].init.credentials, 'same-origin');
     assert.equal(calls[0].init.cache, 'no-store');
     assert.equal(calls[0].init.headers.accept, 'application/json');
 
-    globalThis.fetch = async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        status: 'ok',
-        updatedAt: 'not-a-date',
-        workspaces: [{ id: 'w1' }],
-      }),
-    });
+    mode = 'success';
     await injected.loadWorkspaces();
-    const invalid = injected.hooks.workspaces.getSnapshot();
-    assert.equal(invalid.phase, 'error');
-    assert.equal(invalid.reason, 'invalid-response');
+    const state = injected.hooks.workspaces.getSnapshot();
+    assert.equal(state.phase, 'ready');
+    assert.equal(state.data.workspaces[0].tokens, 42);
 
-    globalThis.fetch = async () => ({
-      ok: false,
-      status: 500,
-      async json() {
-        throw new Error('not json');
-      },
-    });
+    mode = 'failure';
     await injected.loadWorkspaces();
     const failed = injected.hooks.workspaces.getSnapshot();
-    assert.equal(failed.phase, 'error');
+    assert.equal(failed.phase, 'ready');
     assert.equal(failed.reason, 'server-error');
+    assert.equal(failed.data.workspaces[0].tokens, 42);
+    assert.equal(failed.refreshing, undefined);
   } finally {
     globalThis.fetch = originalFetch;
   }
