@@ -40,6 +40,7 @@ window.__ModuleLoader__.load({
         'balance.error.unknown.title': '暂时无法读取 API 余额',
         'balance.error.unknown.detail': '请稍后重试。',
         'balance.retry': '重试',
+        'balance.retry.aria': '重试读取 API 余额',
         'workspace.title': '工作区用量',
         'workspace.loading': '正在读取工作区用量…',
         'workspace.refreshing': '正在刷新工作区用量…',
@@ -48,6 +49,7 @@ window.__ModuleLoader__.load({
         'workspace.error.title': '暂时无法读取工作区用量',
         'workspace.error.detail': 'DSH 工作区数据暂不可用，请稍后重试。',
         'workspace.tokens': '{count} tokens',
+        'workspace.tokens.one': '{count} tokens',
         'workspace.unavailable': '暂不可用',
         'workspace.updatedAt': '更新于 {time}',
       },
@@ -81,6 +83,7 @@ window.__ModuleLoader__.load({
         'balance.error.unknown.title': 'The API balance is temporarily unavailable',
         'balance.error.unknown.detail': 'Try again later.',
         'balance.retry': 'Retry',
+        'balance.retry.aria': 'Retry loading the API balance',
         'workspace.title': 'Workspace usage',
         'workspace.loading': 'Loading workspace usage…',
         'workspace.refreshing': 'Refreshing workspace usage…',
@@ -89,6 +92,7 @@ window.__ModuleLoader__.load({
         'workspace.error.title': 'Workspace usage is temporarily unavailable',
         'workspace.error.detail': 'DSH workspace data is unavailable. Try again later.',
         'workspace.tokens': '{count} tokens',
+        'workspace.tokens.one': '{count} token',
         'workspace.unavailable': 'Unavailable',
         'workspace.updatedAt': 'Updated at {time}',
       },
@@ -120,204 +124,290 @@ window.__ModuleLoader__.load({
     const MONEY_PATTERN = /^-?\d+(?:\.\d+)?$/u;
     const CURRENCY_PATTERN = /^[A-Z]{3}$/u;
 
-    const pageStyle = {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '28px',
-      width: '100%',
-      minWidth: 0,
-      padding: '8px 0',
-      color: 'var(--dsw-alias-label-primary)',
-    };
-    const pageHeaderStyle = {
-      display: 'flex',
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: '12px',
-      minWidth: 0,
-    };
-    const pageTitleStyle = {
-      margin: 0,
-      fontSize: '18px',
-      lineHeight: '28px',
-      fontWeight: 500,
-    };
-    const sectionStyle = {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '10px',
-      minWidth: 0,
-    };
-    const sectionTitleStyle = {
-      margin: 0,
-      fontSize: '13px',
-      lineHeight: '22px',
-      fontWeight: 500,
-      color: 'var(--dsw-alias-label-primary)',
-    };
-    const secondaryTextStyle = {
-      margin: 0,
-      fontSize: '13px',
-      lineHeight: '22px',
-      color: 'var(--dsw-alias-label-secondary)',
-    };
-    const balanceBodyStyle = {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '12px',
-      minWidth: 0,
-    };
-    const balanceHeaderStyle = {
-      display: 'flex',
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: '8px',
-    };
-    const currencyListStyle = {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '12px',
-      minWidth: 0,
-    };
-    const currencyCardStyle = {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '4px',
-      minWidth: 0,
-      padding: '16px',
-      border: '0.5px solid var(--dsw-alias-border-l1)',
-      borderRadius: '12px',
-      background: 'var(--dsw-alias-bg-layer-1)',
-    };
-    const totalRowStyle = {
-      display: 'flex',
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      alignItems: 'baseline',
-      gap: '8px',
-      minWidth: 0,
-    };
-    const totalStyle = {
-      fontSize: '24px',
-      lineHeight: '32px',
-      fontWeight: 600,
-      color: 'var(--dsw-alias-label-primary)',
-      fontVariantNumeric: 'tabular-nums',
-    };
-    const currencyCodeStyle = {
-      fontSize: '12px',
-      lineHeight: '18px',
-      color: 'var(--dsw-alias-label-secondary)',
-    };
-    const breakdownStyle = {
-      fontSize: '13px',
-      lineHeight: '22px',
-      color: 'var(--dsw-alias-label-secondary)',
-    };
-    const statusAvailableStyle = {
-      fontSize: '12px',
-      lineHeight: '18px',
-      fontWeight: 500,
-      color: 'var(--dsw-alias-state-success-primary)',
-    };
-    const statusInsufficientStyle = {
-      fontSize: '12px',
-      lineHeight: '18px',
-      fontWeight: 500,
-      color: 'var(--dsw-alias-state-warn-primary)',
-    };
-    const errorBodyStyle = {
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'flex-start',
-      gap: '8px',
-      minWidth: 0,
-    };
-    const errorTitleStyle = {
-      margin: 0,
-      fontSize: '14px',
-      lineHeight: '22px',
-      fontWeight: 500,
-      color: 'var(--dsw-alias-label-primary)',
-    };
-    const errorDetailStyle = {
-      margin: 0,
-      fontSize: '13px',
-      lineHeight: '22px',
-      color: 'var(--dsw-alias-label-secondary)',
-    };
-    const actionButtonStyle = {
-      marginTop: '2px',
-      padding: '6px 14px',
-      border: '1px solid var(--dsw-alias-border-l2)',
-      borderRadius: '8px',
-      background: 'var(--dsw-alias-bg-layer-1)',
-      color: 'var(--dsw-alias-label-primary)',
-      fontSize: '13px',
-      lineHeight: '20px',
-      fontFamily: 'inherit',
-      cursor: 'pointer',
-    };
-    const disabledActionButtonStyle = {
-      ...actionButtonStyle,
-      opacity: 0.6,
-      cursor: 'default',
-    };
-    const workspaceStatusStyle = {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '4px',
-      minWidth: 0,
-    };
-    const workspaceListStyle = {
-      margin: 0,
-      padding: 0,
-      listStyle: 'none',
-      display: 'flex',
-      flexDirection: 'column',
-      minWidth: 0,
-    };
-    const workspaceRowStyle = {
-      display: 'flex',
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      alignItems: 'baseline',
-      justifyContent: 'space-between',
-      gap: '8px',
-      padding: '10px 0',
-      borderBottom: '0.5px solid var(--dsw-alias-border-l1)',
-      minWidth: 0,
-    };
-    const workspaceIdentityStyle = {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '2px',
-      minWidth: 0,
-      flex: '1 1 180px',
-    };
-    const workspaceNameStyle = {
-      fontSize: '14px',
-      lineHeight: '22px',
-      color: 'var(--dsw-alias-label-primary)',
-      overflowWrap: 'anywhere',
-    };
-    const workspacePathStyle = {
-      fontSize: '12px',
-      lineHeight: '18px',
-      color: 'var(--dsw-alias-label-secondary)',
-      overflowWrap: 'anywhere',
-    };
-    const workspaceTokensStyle = {
-      fontSize: '13px',
-      lineHeight: '22px',
-      color: 'var(--dsw-alias-label-primary)',
-      fontVariantNumeric: 'tabular-nums',
-      overflowWrap: 'anywhere',
-    };
+    const pageStyles = `
+.bu-page {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 0;
+  color: var(--dsw-alias-label-primary);
+}
+
+.bu-header {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.bu-title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 500;
+}
+
+.bu-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.bu-section-title {
+  margin: 0;
+  font-size: 13px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.bu-secondary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.bu-balance-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.bu-balance-header {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bu-currency-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.bu-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px 16px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+}
+
+.bu-total-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bu-total {
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.bu-currency-code {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.bu-breakdown {
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.bu-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.bu-status::before {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  corner-shape: round;
+}
+
+.bu-status-available::before {
+  background: var(--dsw-alias-state-success-primary);
+}
+
+.bu-status-insufficient::before {
+  background: var(--dsw-alias-state-warn-primary);
+}
+
+.bu-error-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bu-error-title {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.bu-error-detail {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.bu-button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0.5px solid transparent;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px)
+    var(--dsh-button-outline-color, var(--dsw-alias-border-l3));
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .bu-button:not([aria-disabled='true']):hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.bu-button:not([aria-disabled='true']):active {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+.bu-button[aria-disabled='true'],
+.bu-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.bu-button:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid
+    var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.bu-status-region {
+  min-width: 0;
+  outline: none;
+}
+
+.bu-status-region:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid
+    var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+  border-radius: var(--dsw-radius-sm);
+}
+
+.bu-workspace-status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bu-workspace-list {
+  margin: 0;
+  padding: 0 16px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+}
+
+.bu-workspace-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 0;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  min-width: 0;
+}
+
+.bu-workspace-row:last-child {
+  border-bottom: none;
+}
+
+.bu-workspace-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.bu-workspace-name {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+.bu-workspace-path {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.bu-workspace-tokens {
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+`;
 
     function BalanceUsageIcon({ size }) {
       const edge = typeof size === 'number' ? size : 16;
@@ -440,27 +530,27 @@ window.__ModuleLoader__.load({
 
     function renderBalances(balances, t, locale) {
       if (balances.length === 0) {
-        return h('p', { style: secondaryTextStyle }, t('balance.empty'));
+        return h('p', { className: 'bu-secondary' }, t('balance.empty'));
       }
       return h(
         'div',
-        { style: currencyListStyle },
+        { className: 'bu-currency-list' },
         balances.map((balance, index) => h(
           'div',
-          { key: `${balance.currency}-${index}`, style: currencyCardStyle },
+          { key: `${balance.currency}-${index}`, className: 'bu-card' },
           h(
             'div',
-            { style: totalRowStyle },
-            h('span', { style: totalStyle }, formatMoney(
+            { className: 'bu-total-row' },
+            h('span', { className: 'bu-total' }, formatMoney(
               balance.totalBalance,
               balance.currency,
               locale,
             )),
-            h('span', { style: currencyCodeStyle }, balance.currency),
+            h('span', { className: 'bu-currency-code' }, balance.currency),
           ),
           h(
             'div',
-            { style: breakdownStyle },
+            { className: 'bu-breakdown' },
             t('balance.breakdown', {
               granted: formatMoney(balance.grantedBalance, balance.currency, locale),
               toppedUp: formatMoney(balance.toppedUpBalance, balance.currency, locale),
@@ -474,12 +564,17 @@ window.__ModuleLoader__.load({
       const key = BALANCE_ERROR_REASONS.includes(reason) ? reason : 'unknown';
       return h(
         'div',
-        { style: errorBodyStyle },
-        h('p', { style: errorTitleStyle }, t(`balance.error.${key}.title`)),
-        h('p', { style: errorDetailStyle }, t(`balance.error.${key}.detail`)),
+        { className: 'bu-error-body' },
+        h('p', { className: 'bu-error-title' }, t(`balance.error.${key}.title`)),
+        h('p', { className: 'bu-error-detail' }, t(`balance.error.${key}.detail`)),
         h(
           'button',
-          { type: 'button', style: actionButtonStyle, onClick: onRetry },
+          {
+            type: 'button',
+            className: 'bu-button',
+            'aria-label': t('balance.retry.aria'),
+            onClick: onRetry,
+          },
           t('balance.retry'),
         ),
       );
@@ -491,26 +586,30 @@ window.__ModuleLoader__.load({
         const updatedTime = formatUpdatedAt(data.updatedAt, locale);
         return h(
           'div',
-          { style: balanceBodyStyle },
+          { className: 'bu-balance-body' },
           h(
             'div',
-            { style: balanceHeaderStyle },
+            { className: 'bu-balance-header' },
             h(
               'span',
-              { style: data.isAvailable ? statusAvailableStyle : statusInsufficientStyle },
+              {
+                className: data.isAvailable
+                  ? 'bu-status bu-status-available'
+                  : 'bu-status bu-status-insufficient',
+              },
               t(data.isAvailable ? 'balance.available' : 'balance.insufficient'),
             ),
             updatedTime === ''
               ? null
-              : h('span', { style: secondaryTextStyle }, t('balance.updatedAt', {
+              : h('span', { className: 'bu-secondary' }, t('balance.updatedAt', {
                 time: updatedTime,
               })),
           ),
           state.refreshing === true
-            ? h('p', { style: secondaryTextStyle }, t('balance.refreshing'))
+            ? h('p', { className: 'bu-secondary' }, t('balance.refreshing'))
             : null,
           state.reason !== undefined
-            ? h('p', { style: secondaryTextStyle }, t('balance.stale'))
+            ? h('p', { className: 'bu-secondary' }, t('balance.stale'))
             : null,
           renderBalances(data.balances, t, locale),
           state.reason !== undefined ? renderBalanceError(state.reason, t, onRetry) : null,
@@ -519,7 +618,7 @@ window.__ModuleLoader__.load({
       if (state?.phase === 'error') {
         return renderBalanceError(state.reason, t, onRetry);
       }
-      return h('p', { style: secondaryTextStyle }, t('balance.loading'));
+      return h('p', { className: 'bu-secondary' }, t('balance.loading'));
     }
 
     function selectBalanceState(state) {
@@ -540,29 +639,29 @@ window.__ModuleLoader__.load({
 
     function renderWorkspaceList(workspaces, t, locale) {
       if (workspaces.length === 0) {
-        return h('p', { style: secondaryTextStyle }, t('workspace.empty'));
+        return h('p', { className: 'bu-secondary' }, t('workspace.empty'));
       }
       const duplicates = duplicateWorkspaceTitles(workspaces);
       return h(
         'ul',
-        { style: workspaceListStyle },
+        { className: 'bu-workspace-list' },
         workspaces.map((workspace) => h(
           'li',
-          { key: workspace.id, style: workspaceRowStyle },
+          { key: workspace.id, className: 'bu-workspace-row' },
           h(
             'div',
-            { style: workspaceIdentityStyle },
-            h('span', { style: workspaceNameStyle }, workspace.title),
+            { className: 'bu-workspace-identity' },
+            h('span', { className: 'bu-workspace-name' }, workspace.title),
             duplicates.has(workspace.title) && workspace.mainDirectory !== ''
-              ? h('span', { style: workspacePathStyle }, workspace.mainDirectory)
+              ? h('span', { className: 'bu-workspace-path' }, workspace.mainDirectory)
               : null,
           ),
           h(
             'span',
-            { style: workspaceTokensStyle },
+            { className: 'bu-workspace-tokens' },
             workspace.tokens === null
               ? t('workspace.unavailable')
-              : t('workspace.tokens', {
+              : t(workspace.tokens === 1 ? 'workspace.tokens.one' : 'workspace.tokens', {
                 count: formatTokens(workspace.tokens, locale),
               }),
           ),
@@ -573,9 +672,9 @@ window.__ModuleLoader__.load({
     function renderWorkspaceError(t) {
       return h(
         'div',
-        { style: errorBodyStyle },
-        h('p', { style: errorTitleStyle }, t('workspace.error.title')),
-        h('p', { style: errorDetailStyle }, t('workspace.error.detail')),
+        { className: 'bu-error-body' },
+        h('p', { className: 'bu-error-title' }, t('workspace.error.title')),
+        h('p', { className: 'bu-error-detail' }, t('workspace.error.detail')),
       );
     }
 
@@ -585,25 +684,25 @@ window.__ModuleLoader__.load({
         const updatedTime = formatUpdatedAt(data.updatedAt, locale);
         const children = [];
         if (data.workspaces.length === 0) {
-          children.push(h('p', { style: secondaryTextStyle }, t('workspace.empty')));
+          children.push(h('p', { className: 'bu-secondary' }, t('workspace.empty')));
         }
         if (state.refreshing === true) {
-          children.push(h('p', { style: secondaryTextStyle }, t('workspace.refreshing')));
+          children.push(h('p', { className: 'bu-secondary' }, t('workspace.refreshing')));
         }
         if (state.reason !== undefined) {
-          children.push(h('p', { style: secondaryTextStyle }, t('workspace.stale')));
+          children.push(h('p', { className: 'bu-secondary' }, t('workspace.stale')));
         }
         if (updatedTime !== '') {
-          children.push(h('p', { style: secondaryTextStyle }, t('workspace.updatedAt', {
+          children.push(h('p', { className: 'bu-secondary' }, t('workspace.updatedAt', {
             time: updatedTime,
           })));
         }
         if (state.reason !== undefined) children.push(renderWorkspaceError(t));
         if (children.length === 0) return null;
-        return h('div', { style: workspaceStatusStyle }, ...children);
+        return h('div', { className: 'bu-workspace-status' }, ...children);
       }
       if (state?.phase === 'error') return renderWorkspaceError(t);
-      return h('p', { style: secondaryTextStyle }, t('workspace.loading'));
+      return h('p', { className: 'bu-secondary' }, t('workspace.loading'));
     }
 
     function renderWorkspaceContent(state, t, locale) {
@@ -641,7 +740,9 @@ window.__ModuleLoader__.load({
         };
       }, [loadBalance, loadWorkspaces]);
       const locale = currentLocale();
-      const busy = isBusyState(balanceState) || isBusyState(workspaceState);
+      const balanceBusy = isBusyState(balanceState);
+      const workspaceBusy = isBusyState(workspaceState);
+      const busy = balanceBusy || workspaceBusy;
       const refreshing = balanceState?.refreshing === true || workspaceState?.refreshing === true;
       const refreshAll = () => {
         if (busy) return;
@@ -655,26 +756,27 @@ window.__ModuleLoader__.load({
       };
       return h(
         'div',
-        { style: pageStyle },
+        { className: 'bu-page' },
         h(
           'div',
-          { style: pageHeaderStyle },
-          h('h2', { style: pageTitleStyle }, t('title')),
+          { className: 'bu-header' },
+          h('h2', { className: 'bu-title' }, t('title')),
           h(
             'button',
             {
               type: 'button',
+              className: 'bu-button',
               onClick: refreshAll,
               'aria-disabled': busy,
-              style: busy ? disabledActionButtonStyle : actionButtonStyle,
+              'aria-busy': busy,
             },
             t(busy ? (refreshing ? 'refreshing' : 'loading') : 'refresh'),
           ),
         ),
         h(
           'section',
-          { style: sectionStyle },
-          h('h3', { style: sectionTitleStyle }, t('balance.title')),
+          { className: 'bu-section', 'aria-label': t('balance.title') },
+          h('h3', { className: 'bu-section-title' }, t('balance.title')),
           h(
             'div',
             {
@@ -682,22 +784,32 @@ window.__ModuleLoader__.load({
               tabIndex: -1,
               role: 'status',
               'aria-live': 'polite',
-              style: { minWidth: 0, outline: 'none' },
+              'aria-busy': balanceBusy,
+              className: 'bu-status-region',
             },
             renderBalanceState(balanceState, t, locale, retryBalance),
           ),
         ),
         h(
           'section',
-          { style: sectionStyle },
-          h('h3', { style: sectionTitleStyle }, t('workspace.title')),
+          { className: 'bu-section', 'aria-label': t('workspace.title') },
+          h('h3', { className: 'bu-section-title' }, t('workspace.title')),
           h(
             'div',
-            { role: 'status', 'aria-live': 'polite', style: { minWidth: 0 } },
+            {
+              role: 'status',
+              'aria-live': 'polite',
+              'aria-busy': workspaceBusy,
+              className: 'bu-status-region',
+            },
             renderWorkspaceStatus(workspaceState, t, locale),
           ),
           renderWorkspaceContent(workspaceState, t, locale),
         ),
+        h('style', {
+          'data-balance-usage': 'styles',
+          dangerouslySetInnerHTML: { __html: pageStyles },
+        }),
       );
     }
 

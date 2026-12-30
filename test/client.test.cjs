@@ -1182,6 +1182,282 @@ test('navigation icon is decorative and uses the requested size', () => {
   assert.equal(tree.children.length, 2);
 });
 
+test('page uses host theme tokens and native control interaction states', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const page = renderSection(runtime, section, {
+    phase: 'ready',
+    data: balancePayload('CNY', '23.41', '3.00', '20.41'),
+  }, {
+    workspaceState: {
+      phase: 'ready',
+      data: workspacePayload([{
+        id: 'w1',
+        title: 'alpha',
+        mainDirectory: '/repo/alpha',
+        tokens: 42,
+      }]),
+    },
+  });
+
+  const styleNodes = findNodes(page, 'style');
+  assert.equal(styleNodes.length, 1);
+  const css = styleNodes[0].props.dangerouslySetInnerHTML.__html;
+  for (const token of [
+    '--dsw-alias-label-primary',
+    '--dsw-alias-label-secondary',
+    '--dsw-alias-label-tertiary',
+    '--dsw-alias-border-l2',
+    '--dsw-alias-border-l3',
+    '--dsw-alias-settings-card-fill',
+    '--dsw-alias-settings-card-stroke',
+    '--dsw-alias-state-success-primary',
+    '--dsw-alias-state-warn-primary',
+    '--dsw-alias-state-business-primary',
+    '--dsw-alias-interactive-bg-hover',
+    '--dsw-alias-interactive-bg-active',
+    '--dsw-radius-sm',
+    '--dsw-radius-xl',
+    '--dsw-focus-ring-width',
+    '--dsh-hairline-width',
+  ]) {
+    assert.ok(css.includes(token), token);
+  }
+  assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/iu);
+  assert.doesNotMatch(css, /\b(?:rgb|rgba|hsl|hsla|oklch)\(/u);
+  assert.doesNotMatch(css, /!important/u);
+  assert.match(css, /@media \(hover: hover\)/u);
+  assert.match(css, /\.bu-button:focus-visible/u);
+  assert.match(css, /\.bu-status-region:focus-visible/u);
+  assert.match(css, /\.bu-button\[aria-disabled='true'\]/u);
+  assert.match(css, /\.bu-status::before/u);
+  assert.match(css, /\.bu-status-available::before/u);
+  assert.match(css, /\.bu-status-insufficient::before/u);
+  assert.match(css, /\.bu-status \{[^}]*color: var\(--dsw-alias-label-primary\);/u);
+  assert.match(
+    css,
+    /\.bu-status-available::before \{[^}]*background: var\(--dsw-alias-state-success-primary\);/u,
+  );
+  assert.match(
+    css,
+    /\.bu-status-insufficient::before \{[^}]*background: var\(--dsw-alias-state-warn-primary\);/u,
+  );
+  assert.match(css, /\.bu-workspace-row:last-child/u);
+
+  const refresh = findNodes(page, 'button')
+    .find((node) => collectText(node) === '刷新');
+  assert.ok(refresh);
+  assert.equal(refresh.props.className, 'bu-button');
+  assert.equal(refresh.props['aria-label'], undefined);
+  assert.equal(refresh.props['aria-disabled'], false);
+  assert.equal(refresh.props['aria-busy'], false);
+  assert.equal(refresh.props.tabIndex, undefined);
+
+  const sections = findNodes(page, 'section');
+  assert.equal(sections.length, 2);
+  assert.deepEqual(
+    sections.map((node) => node.props['aria-label']),
+    ['API 余额', '工作区用量'],
+  );
+});
+
+test('refresh and retry expose localized accessible names and busy semantics', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const busyPage = renderSection(runtime, section, {
+    phase: 'ready',
+    data: balancePayload('CNY', '23.41', '3.00', '20.41'),
+    refreshing: true,
+  }, {
+    workspaceState: { phase: 'ready', data: workspacePayload([]) },
+  });
+
+  const refresh = findNodes(busyPage, 'button')
+    .find((node) => collectText(node) === '刷新中…');
+  assert.ok(refresh);
+  assert.equal(refresh.props.className, 'bu-button');
+  assert.equal(refresh.props['aria-label'], undefined);
+  assert.equal(refresh.props['aria-disabled'], true);
+  assert.equal(refresh.props['aria-busy'], true);
+  const busyStatuses = findNodes(busyPage, 'div')
+    .filter((node) => node.props.role === 'status');
+  assert.equal(busyStatuses.length, 2);
+  assert.equal(busyStatuses[0].props['aria-busy'], true);
+  assert.equal(busyStatuses[1].props['aria-busy'], false);
+  assert.equal(busyStatuses[0].props.tabIndex, -1);
+
+  const errorPage = renderSection(runtime, section, {
+    phase: 'error',
+    reason: 'missing',
+  }, {
+    workspaceState: { phase: 'loading' },
+  });
+  const retry = findNodes(errorPage, 'button')
+    .find((node) => collectText(node) === '重试');
+  assert.ok(retry);
+  assert.equal(retry.props.type, 'button');
+  assert.equal(retry.props.className, 'bu-button');
+  assert.equal(retry.props['aria-label'], '重试读取 API 余额');
+  assert.equal(retry.props.tabIndex, undefined);
+  const errorStatuses = findNodes(errorPage, 'div')
+    .filter((node) => node.props.role === 'status');
+  assert.equal(errorStatuses[0].props['aria-busy'], false);
+  assert.equal(errorStatuses[1].props['aria-busy'], true);
+
+  runtime.setLocale('en');
+  const englishPage = renderSection(runtime, section, {
+    phase: 'error',
+    reason: 'missing',
+  }, {
+    workspaceState: { phase: 'ready', data: workspacePayload([]) },
+  });
+  const englishRetry = findNodes(englishPage, 'button')
+    .find((node) => collectText(node) === 'Retry');
+  const englishRefresh = findNodes(englishPage, 'button')
+    .find((node) => collectText(node) === 'Refresh');
+  assert.ok(englishRetry);
+  assert.ok(englishRefresh);
+  assert.equal(englishRetry.props['aria-label'], 'Retry loading the API balance');
+  assert.equal(englishRefresh.props['aria-label'], undefined);
+});
+
+test('uses singular English copy for a single token', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  runtime.setLocale('en');
+  const section = runtime.find('settings.section');
+  const page = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: {
+      phase: 'ready',
+      data: workspacePayload([{
+        id: 'w1',
+        title: 'single',
+        mainDirectory: '/repo/single',
+        tokens: 1,
+      }]),
+    },
+  });
+
+  const text = collectText(page);
+  assert.match(text, /1 token(?!s)/u);
+  assert.equal(text.includes('1 tokens'), false);
+});
+
+test('every visible string resolves through the registered locale dictionaries', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const dictionaries = runtime.dictionaries.get('balanceUsage');
+  const readyBalance = ({ data = {}, ...state } = {}) => ({
+    phase: 'ready',
+    data: {
+      ...balancePayload('CNY', '23.41', '3.00', '20.41'),
+      ...data,
+    },
+    ...state,
+  });
+  const scenarios = [
+    {
+      balance: { phase: 'loading' },
+      workspaces: { phase: 'loading' },
+    },
+    {
+      balance: readyBalance(),
+      workspaces: {
+        phase: 'ready',
+        data: workspacePayload([
+          {
+            id: 'w1',
+            title: 'alpha',
+            mainDirectory: '/repo/alpha',
+            tokens: 42,
+          },
+          {
+            id: 'w2',
+            title: 'single',
+            mainDirectory: '/repo/single',
+            tokens: 1,
+          },
+        ]),
+      },
+    },
+    {
+      balance: readyBalance({ data: { isAvailable: false, balances: [] } }),
+      workspaces: { phase: 'ready', data: workspacePayload([]) },
+    },
+    {
+      balance: readyBalance({ refreshing: true, reason: 'network-error' }),
+      workspaces: {
+        phase: 'ready',
+        data: workspacePayload([{
+          id: 'w1',
+          title: 'missing',
+          mainDirectory: '/repo/missing',
+          tokens: null,
+        }]),
+        refreshing: true,
+        reason: 'server-error',
+      },
+    },
+    {
+      balance: { phase: 'error', reason: 'unavailable' },
+      workspaces: { phase: 'error', reason: 'unavailable' },
+    },
+  ];
+  for (const reason of [
+    'missing',
+    'invalid',
+    'network-error',
+    'server-error',
+    'invalid-response',
+    'something-new',
+  ]) {
+    scenarios.push({
+      balance: { phase: 'error', reason },
+      workspaces: { phase: 'loading' },
+    });
+  }
+
+  for (const locale of ['zh', 'en']) {
+    runtime.setLocale(locale);
+    const dictionary = dictionaries[locale];
+    const used = new Set();
+    const missing = [];
+    const t = (key, params) => {
+      used.add(key);
+      let text = dictionary[key];
+      if (text === undefined) {
+        missing.push(key);
+        return `MISSING:${key}`;
+      }
+      if (params !== undefined) {
+        for (const [name, value] of Object.entries(params)) {
+          text = text.split(`{${name}}`).join(String(value));
+        }
+      }
+      return text;
+    };
+    assert.equal(section.options.label(), dictionary.nav);
+    used.add('nav');
+    for (const scenario of scenarios) {
+      const page = section.component({
+        t,
+        useBalance: (selector) => selector(scenario.balance),
+        useWorkspaces: (selector) => selector(scenario.workspaces),
+        loadBalance: async () => {},
+        loadWorkspaces: async () => {},
+      });
+      const text = collectText(page);
+      assert.equal(text.includes('MISSING:'), false, `${locale}: ${text}`);
+      assert.doesNotMatch(text, /\b(?:balance|workspace)\.[a-z]/u, locale);
+    }
+    assert.deepEqual(missing, []);
+    assert.deepEqual([...used].sort(), Object.keys(dictionary).sort());
+  }
+});
+
 test('client never resolves credentials or uses persistent storage', () => {
   const source = fs.readFileSync(path.join(root, 'client.js'), 'utf8');
   for (const token of [
