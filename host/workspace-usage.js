@@ -235,12 +235,17 @@ async function readSessionTokens(query, sessionId, signal, projections) {
     const seeded = observation.header?.isSeeded === true;
     if (!seeded && projections !== undefined) {
       const snapshot = projections.getProjections(observation.data, [TOKEN_USAGE_KEY]);
-      if (snapshot?.error !== undefined || snapshot?.meta?.[TOKEN_USAGE_KEY]?.error === true) {
+      const meta = snapshot?.meta?.[TOKEN_USAGE_KEY];
+      if (snapshot?.error !== undefined || meta?.error === true) {
         throw new Error('token usage projection failed');
       }
       const projected = snapshot?.values?.[TOKEN_USAGE_KEY];
-      if (projected !== undefined) return normalizeProjectedUsage(projected);
+      if (meta?.registered === true && projected !== undefined) {
+        return normalizeProjectedUsage(projected);
+      }
     }
+    // DSH's tokenUsage view covers the complete log, including a fork's
+    // inherited prefix, so seeded sessions always fold only their own events.
     return foldOwnTokenUsage(observation.events, observation.inheritedEventCount);
   } finally {
     observation[Symbol.dispose]();
@@ -249,6 +254,9 @@ async function readSessionTokens(query, sessionId, signal, projections) {
 
 /**
  * List every DSH workspace in registry order with its cumulative own tokens.
+ * Membership is exactly `workspace.sessionIds`: archived and hidden members
+ * stay counted, while unassigned sessions and removed workspaces never enter
+ * the result. Deleted members reported as missing by sessionQuery are skipped.
  * @param {import('@deepseek-ai/cordis').Context} ctx - Host context.
  * @param {AbortSignal} [signal] - optional cancellation.
  * @returns {Promise<object>} workspace rows or an explicit unavailable status.

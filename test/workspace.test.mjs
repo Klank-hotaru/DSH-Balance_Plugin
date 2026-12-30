@@ -20,21 +20,33 @@ function createWorkspace(id, title, environmentId, sessionIds) {
   };
 }
 
-function createProjection(usageBySession) {
+function createProjection(usageBySession, options = {}) {
+  const { registered = true, error } = options;
   const calls = [];
   return {
     calls,
     getProjections(data, keys) {
       calls.push({ data, keys });
       const value = usageBySession[data.sessionId];
-      if (value === undefined) return { values: {}, meta: {}, asOfSeq: 0 };
-      return {
-        values: { tokenUsage: value },
-        meta: {
-          tokenUsage: { seq: 1, stateVersion: 3, registered: true, error: false },
-        },
-        asOfSeq: 1,
+      if (value === undefined && error === undefined) {
+        return { values: {}, meta: {}, asOfSeq: 0 };
+      }
+      const snapshot = {
+        values: value === undefined ? {} : { tokenUsage: value },
+        meta: value === undefined
+          ? {}
+          : {
+            tokenUsage: {
+              seq: 1,
+              stateVersion: 3,
+              registered,
+              error: error !== undefined,
+            },
+          },
+        asOfSeq: value === undefined ? 0 : 1,
       };
+      if (error !== undefined) snapshot.error = error;
+      return snapshot;
     },
   };
 }
@@ -138,6 +150,37 @@ test('lists workspaces in registry order with cumulative tokenUsage totals', asy
   assert.deepEqual(projections.calls[0].keys, ['tokenUsage']);
 });
 
+test('counts archived and hidden members while ignoring unassigned sessions', async () => {
+  const disposed = [];
+  const projections = createProjection({
+    archived: usage(1, 1, 1, 1),
+    hidden: usage(2, 2, 2, 2),
+    unassigned: usage(100, 100, 100, 100),
+  });
+  const { ctx, observeCalls } = createContext({
+    workspaces: [createWorkspace('w1', 'visible', 'e1', ['archived', 'hidden'])],
+    mainDirectories: { e1: 'C:\\code\\visible' },
+    observations: {
+      archived: { data: { sessionId: 'archived' } },
+      hidden: { data: { sessionId: 'hidden' } },
+      unassigned: { data: { sessionId: 'unassigned' } },
+    },
+    projections,
+    disposed,
+  });
+
+  const result = await listWorkspaceUsage(ctx);
+
+  assert.deepEqual(result.workspaces, [{
+    id: 'w1',
+    title: 'visible',
+    mainDirectory: 'C:\\code\\visible',
+    tokens: 12,
+  }]);
+  assert.deepEqual(observeCalls.map((call) => call.sessionId), ['archived', 'hidden']);
+  assert.deepEqual(disposed, ['archived', 'hidden']);
+});
+
 test('excludes fork-inherited usage by folding only own events', async () => {
   const disposed = [];
   const projections = createProjection({
@@ -195,6 +238,142 @@ test('excludes fork-inherited usage by folding only own events', async () => {
   assert.equal(observeCalls[0].options.projectionMode, 'none');
   assert.equal(observeCalls[0].options.signal, undefined);
   assert.deepEqual(disposed, ['child']);
+});
+
+test('keeps a fork child with only inherited usage at zero', async () => {
+  const disposed = [];
+  const projections = createProjection({
+    child: usage(500, 500, 500, 500),
+  });
+  const events = [{
+    seq: 0,
+    type: 'assistant/message',
+    data: {
+      turn: 1,
+      step: 1,
+      usage: { inputTokens: 100, outputTokens: 50 },
+    },
+  }];
+  const { ctx } = createContext({
+    workspaces: [createWorkspace('w1', 'fork-zero', 'e1', ['child'])],
+    mainDirectories: { e1: 'C:\\code\\fork-zero' },
+    observations: {
+      child: {
+        header: { id: 'child', isSeeded: true },
+        inheritedEventCount: 1,
+        events,
+        data: { sessionId: 'child' },
+      },
+    },
+    projections,
+    disposed,
+  });
+
+  const result = await listWorkspaceUsage(ctx);
+
+  assert.equal(result.workspaces[0].tokens, 0);
+  assert.equal(projections.calls.length, 0);
+  assert.deepEqual(disposed, ['child']);
+});
+
+test('shows 0 tokens when sessions have no recorded usage', async () => {
+  const events = [
+    {
+      seq: 0,
+      type: 'assistant/message',
+      data: { turn: 1, step: 1, interrupted: true, stream: [] },
+    },
+    {
+      seq: 1,
+      type: 'assistant/attempt',
+      data: {
+        turn: 1,
+        step: 1,
+        stream: [{
+          type: 'chunk',
+          time: 0,
+          chunk: {
+            type: 'finish',
+            reason: {
+              kind: 'aborted',
+              failure: { message: 'canceled', code: 'aborted' },
+            },
+          },
+        }],
+      },
+    },
+  ];
+  const projections = createProjection({
+    projectedZero: usage(0, 0, 0, 0),
+  });
+  const { ctx } = createContext({
+    workspaces: [
+      createWorkspace('w1', 'no-usage', 'e1', ['eventsOnly']),
+      createWorkspace('w2', 'projected-zero', 'e2', ['projectedZero']),
+    ],
+    mainDirectories: {
+      e1: 'C:\\code\\no-usage',
+      e2: 'C:\\code\\projected-zero',
+    },
+    observations: {
+      eventsOnly: { events, data: { sessionId: 'eventsOnly' } },
+      projectedZero: { data: { sessionId: 'projectedZero' } },
+    },
+    projections,
+  });
+
+  const result = await listWorkspaceUsage(ctx);
+
+  assert.deepEqual(result.workspaces.map((workspace) => workspace.tokens), [0, 0]);
+});
+
+test('falls back to own events when the tokenUsage projection is not live', async () => {
+  const projections = createProjection(
+    { s1: usage(999, 999, 999, 999) },
+    { registered: false },
+  );
+  const events = [{
+    seq: 0,
+    type: 'assistant/message',
+    data: {
+      turn: 1,
+      step: 1,
+      usage: {
+        inputTokens: 10,
+        outputTokens: 5,
+        cacheReadTokens: 2,
+        cacheWriteTokens: 1,
+      },
+    },
+  }];
+  const { ctx } = createContext({
+    workspaces: [createWorkspace('w1', 'fallback', 'e1', ['s1'])],
+    mainDirectories: { e1: 'C:\\code\\fallback' },
+    observations: { s1: { events, data: { sessionId: 's1' } } },
+    projections,
+  });
+
+  const result = await listWorkspaceUsage(ctx);
+
+  assert.equal(result.workspaces[0].tokens, 18);
+  assert.equal(projections.calls.length, 1);
+});
+
+test('marks a workspace unavailable when the tokenUsage projection failed', async () => {
+  const projections = createProjection(
+    { s1: usage(1, 1, 1, 1) },
+    { error: new Error('projection failed') },
+  );
+  const { ctx } = createContext({
+    workspaces: [createWorkspace('w1', 'projection-error', 'e1', ['s1'])],
+    mainDirectories: { e1: 'C:\\code\\projection-error' },
+    observations: { s1: { data: { sessionId: 's1' } } },
+    projections,
+  });
+
+  const result = await listWorkspaceUsage(ctx);
+
+  assert.equal(result.workspaces[0].tokens, null);
 });
 
 test('folds own retry replacement rules when the projection is absent', async () => {
