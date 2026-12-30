@@ -170,6 +170,7 @@ test('bundle manifest, patch, and display resources are complete', async () => {
   assert.ok(manifest.exports['./icon']);
   assert.ok(manifest.exports['./package.json']);
   assert.ok(manifest.files.includes('icon.svg'));
+  assert.ok(manifest.files.includes('host'));
 
   const patch = fs.readFileSync(path.join(root, manifest.dsh.bundle.patch), 'utf8');
   assert.match(patch, /^- insert:/);
