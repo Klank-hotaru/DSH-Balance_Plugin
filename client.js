@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
-    const { useEffect, useRef } = React;
+    const { useEffect, useRef, useState } = React;
     const LOCALE_NAMESPACE = 'balanceUsage';
     const SECTION_ID = 'balance-usage';
     const BALANCE_ENDPOINT = '/api/dsh-balance-usage/balance';
@@ -48,8 +48,15 @@ window.__ModuleLoader__.load({
         'workspace.empty': '尚无工作区',
         'workspace.error.title': '暂时无法读取工作区用量',
         'workspace.error.detail': 'DSH 工作区数据暂不可用，请稍后重试。',
-        'workspace.tokens': '{count} tokens',
-        'workspace.tokens.one': '{count} tokens',
+        'workspace.sort.label': '排序',
+        'workspace.sort.trigger': '排序：{value}',
+        'workspace.sort.default': '默认顺序',
+        'workspace.sort.ascending': 'Token 从少到多',
+        'workspace.sort.descending': 'Token 从多到少',
+        'workspace.display.toggle': '切换显示',
+        'workspace.total.label': '总计用量',
+        'workspace.tokens': 'tokens',
+        'workspace.tokens.one': 'tokens',
         'workspace.unavailable': '暂不可用',
         'workspace.updatedAt': '更新于 {time}',
       },
@@ -91,8 +98,15 @@ window.__ModuleLoader__.load({
         'workspace.empty': 'No workspaces yet',
         'workspace.error.title': 'Workspace usage is temporarily unavailable',
         'workspace.error.detail': 'DSH workspace data is unavailable. Try again later.',
-        'workspace.tokens': '{count} tokens',
-        'workspace.tokens.one': '{count} token',
+        'workspace.sort.label': 'Sort',
+        'workspace.sort.trigger': 'Sort: {value}',
+        'workspace.sort.default': 'Default order',
+        'workspace.sort.ascending': 'Tokens: low to high',
+        'workspace.sort.descending': 'Tokens: high to low',
+        'workspace.display.toggle': 'Toggle display',
+        'workspace.total.label': 'Total usage',
+        'workspace.tokens': 'tokens',
+        'workspace.tokens.one': 'token',
         'workspace.unavailable': 'Unavailable',
         'workspace.updatedAt': 'Updated at {time}',
       },
@@ -123,6 +137,24 @@ window.__ModuleLoader__.load({
     ]);
     const MONEY_PATTERN = /^-?\d+(?:\.\d+)?$/u;
     const CURRENCY_PATTERN = /^[A-Z]{3}$/u;
+    const WORKSPACE_SORT_OPTIONS = Object.freeze([
+      { value: 'default', labelKey: 'workspace.sort.default' },
+      { value: 'tokens-ascending', labelKey: 'workspace.sort.ascending' },
+      { value: 'tokens-descending', labelKey: 'workspace.sort.descending' },
+    ]);
+    const WORKSPACE_SORT_ORDERS = Object.freeze(
+      WORKSPACE_SORT_OPTIONS.map((option) => option.value),
+    );
+    const TOKEN_COMPACT_THRESHOLD = 10_000n;
+    const TOKEN_DECIMAL_SCALE = 100n;
+    const TOKEN_UNIT_ROLLOVER = 1_000n;
+    const TOKEN_UNITS = Object.freeze([
+      { suffix: 'K', divisor: 1_000n },
+      { suffix: 'M', divisor: 1_000_000n },
+      { suffix: 'B', divisor: 1_000_000_000n },
+      { suffix: 'T', divisor: 1_000_000_000_000n },
+      { suffix: 'P', divisor: 1_000_000_000_000_000n },
+    ]);
 
     const pageStyles = `
 .bu-page {
@@ -349,6 +381,195 @@ window.__ModuleLoader__.load({
   min-width: 0;
 }
 
+.bu-workspace-header {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bu-workspace-sort {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.bu-workspace-controls {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bu-workspace-sort-field {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.bu-workspace-sort-trigger {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 28px;
+  min-width: 136px;
+  max-width: 100%;
+  padding: 0 10px;
+  border: 0.5px solid transparent;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px)
+    var(--dsh-button-outline-color, var(--dsw-alias-border-l3));
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .bu-workspace-sort-trigger:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.bu-workspace-sort-trigger:active {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+.bu-workspace-sort-trigger:focus-visible,
+.bu-workspace-sort-option:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid
+    var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.bu-workspace-sort-arrow {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-right: 1.5px solid var(--dsw-alias-label-secondary);
+  border-bottom: 1.5px solid var(--dsw-alias-label-secondary);
+  transform: rotate(45deg);
+}
+
+.bu-workspace-sort-trigger[aria-expanded='true'] .bu-workspace-sort-arrow {
+  margin-top: 3px;
+  transform: rotate(225deg);
+}
+
+.bu-workspace-sort-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 100%;
+  padding: 4px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md, var(--dsw-radius-sm));
+  background: var(--dsw-alias-bg-overlay);
+  color: var(--dsw-alias-label-primary);
+}
+
+.bu-workspace-sort-panel[hidden] {
+  display: none;
+}
+
+.bu-workspace-sort-option {
+  box-sizing: border-box;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .bu-workspace-sort-option:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.bu-workspace-sort-option[aria-pressed='true'] {
+  background: var(--dsw-alias-interactive-bg-hover);
+  font-weight: 500;
+}
+
+.bu-workspace-sort-option:focus-visible {
+  outline-offset: -2px;
+}
+
+.bu-workspace-display-toggle {
+  flex: none;
+  white-space: nowrap;
+}
+
+.bu-workspace-display-toggle[aria-pressed='true'] {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.bu-workspace-total {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 16px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+}
+
+.bu-workspace-total-label {
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.bu-workspace-total-tokens {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
 .bu-workspace-list {
   margin: 0;
   padding: 0 16px;
@@ -401,12 +622,17 @@ window.__ModuleLoader__.load({
 }
 
 .bu-workspace-tokens {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
   font-size: 13px;
   line-height: 22px;
   color: var(--dsw-alias-label-primary);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+
 `;
 
     function BalanceUsageIcon({ size }) {
@@ -474,12 +700,42 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function formatTokens(tokens, locale) {
+    function formatExactTokens(tokens, locale) {
       try {
         return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(tokens);
       } catch {
         return String(tokens);
       }
+    }
+
+    function formatScaledTokens(hundredths, locale) {
+      const scaled = Number(hundredths) / Number(TOKEN_DECIMAL_SCALE);
+      try {
+        return new Intl.NumberFormat(locale, {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }).format(scaled);
+      } catch {
+        return scaled.toFixed(2);
+      }
+    }
+
+    function formatTokens(tokens, locale) {
+      const count = typeof tokens === 'bigint' ? tokens : BigInt(tokens);
+      if (count < TOKEN_COMPACT_THRESHOLD) return formatExactTokens(count, locale);
+      let unitIndex = 0;
+      for (let index = 1; index < TOKEN_UNITS.length; index += 1) {
+        if (count >= TOKEN_UNITS[index].divisor) unitIndex = index;
+      }
+      let step = TOKEN_UNITS[unitIndex].divisor / TOKEN_DECIMAL_SCALE;
+      let hundredths = (count + (step / 2n)) / step;
+      if (hundredths >= TOKEN_UNIT_ROLLOVER * TOKEN_DECIMAL_SCALE
+        && unitIndex + 1 < TOKEN_UNITS.length) {
+        unitIndex += 1;
+        step = TOKEN_UNITS[unitIndex].divisor / TOKEN_DECIMAL_SCALE;
+        hundredths = (count + (step / 2n)) / step;
+      }
+      return `${formatScaledTokens(hundredths, locale)}${TOKEN_UNITS[unitIndex].suffix}`;
     }
 
     function isBalanceEntry(value) {
@@ -637,15 +893,144 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function renderWorkspaceList(workspaces, t, locale) {
+    function sortWorkspaces(workspaces, sortOrder) {
+      const ascending = sortOrder === 'tokens-ascending';
+      const descending = sortOrder === 'tokens-descending';
+      if (!ascending && !descending) return workspaces;
+      const direction = ascending ? 1 : -1;
+      return workspaces
+        .map((workspace, index) => ({ workspace, index }))
+        .sort((left, right) => {
+          const leftUnavailable = left.workspace.tokens === null;
+          const rightUnavailable = right.workspace.tokens === null;
+          if (leftUnavailable || rightUnavailable) {
+            if (leftUnavailable && rightUnavailable) return left.index - right.index;
+            return leftUnavailable ? 1 : -1;
+          }
+          if (left.workspace.tokens !== right.workspace.tokens) {
+            return (left.workspace.tokens < right.workspace.tokens ? -1 : 1) * direction;
+          }
+          return left.index - right.index;
+        })
+        .map((entry) => entry.workspace);
+    }
+
+    function renderWorkspaceSort(sortOrder, isOpen, t, controls) {
+      const selected = WORKSPACE_SORT_OPTIONS
+        .find((option) => option.value === sortOrder) ?? WORKSPACE_SORT_OPTIONS[0];
+      const selectedLabel = t(selected.labelKey);
+      return h(
+        'span',
+        { className: 'bu-workspace-sort' },
+        h('span', { className: 'bu-workspace-sort-label' }, t('workspace.sort.label')),
+        h(
+          'span',
+          {
+            ref: controls.containerRef,
+            className: 'bu-workspace-sort-field',
+            onBlur: controls.onBlur,
+            onKeyDown: controls.onKeyDown,
+          },
+          h(
+            'button',
+            {
+              ref: controls.triggerRef,
+              type: 'button',
+              className: 'bu-workspace-sort-trigger',
+              'aria-label': t('workspace.sort.trigger', { value: selectedLabel }),
+              'aria-expanded': isOpen,
+              'aria-controls': 'bu-workspace-sort-panel',
+              onClick: controls.onToggle,
+            },
+            h('span', null, selectedLabel),
+            h('span', {
+              className: 'bu-workspace-sort-arrow',
+              'aria-hidden': true,
+            }),
+          ),
+          h(
+            'div',
+            {
+              id: 'bu-workspace-sort-panel',
+              role: 'group',
+              className: 'bu-workspace-sort-panel',
+              'aria-label': t('workspace.sort.label'),
+              hidden: !isOpen,
+            },
+            WORKSPACE_SORT_OPTIONS.map((option) => h(
+              'button',
+              {
+                key: option.value,
+                type: 'button',
+                className: 'bu-workspace-sort-option',
+                'data-workspace-sort': option.value,
+                'aria-pressed': option.value === sortOrder,
+                onClick: () => controls.onSelect(option.value),
+              },
+              t(option.labelKey),
+            )),
+          ),
+        ),
+      );
+    }
+
+    function renderWorkspaceTokenCount(tokens, t, locale, displayMode) {
+      const displayValue = displayMode === 'detailed'
+        ? formatExactTokens(tokens, locale)
+        : formatTokens(tokens, locale);
+      return [
+        h(
+          'span',
+          {
+            key: 'value',
+            className: 'bu-workspace-token-value',
+          },
+          displayValue,
+        ),
+        h(
+          'span',
+          { key: 'unit' },
+          t(tokens === 1 || tokens === 1n ? 'workspace.tokens.one' : 'workspace.tokens'),
+        ),
+      ];
+    }
+
+    function sumWorkspaceTokens(workspaces) {
+      let total = 0n;
+      for (const workspace of workspaces) {
+        if (workspace.tokens === null) return null;
+        total += BigInt(workspace.tokens);
+      }
+      return total;
+    }
+
+    function renderWorkspaceTotal(state, t, locale, displayMode) {
+      if (state?.phase !== 'ready' || state.data.workspaces.length === 0) return null;
+      const total = sumWorkspaceTokens(state.data.workspaces);
+      return h(
+        'div',
+        { className: 'bu-workspace-total' },
+        h('span', { className: 'bu-workspace-total-label' }, t('workspace.total.label')),
+        h(
+          'span',
+          { className: 'bu-workspace-total-tokens' },
+          total === null
+            ? t('workspace.unavailable')
+            : renderWorkspaceTokenCount(total, t, locale, displayMode),
+        ),
+      );
+    }
+
+    function renderWorkspaceList(workspaces, sortOrder, t, locale, displayMode) {
       if (workspaces.length === 0) {
         return h('p', { className: 'bu-secondary' }, t('workspace.empty'));
       }
       const duplicates = duplicateWorkspaceTitles(workspaces);
+      const sortedWorkspaces = sortWorkspaces(workspaces, sortOrder);
       return h(
         'ul',
         { className: 'bu-workspace-list' },
-        workspaces.map((workspace) => h(
+        sortedWorkspaces.map((workspace) => h(
           'li',
           { key: workspace.id, className: 'bu-workspace-row' },
           h(
@@ -661,9 +1046,7 @@ window.__ModuleLoader__.load({
             { className: 'bu-workspace-tokens' },
             workspace.tokens === null
               ? t('workspace.unavailable')
-              : t(workspace.tokens === 1 ? 'workspace.tokens.one' : 'workspace.tokens', {
-                count: formatTokens(workspace.tokens, locale),
-              }),
+              : renderWorkspaceTokenCount(workspace.tokens, t, locale, displayMode),
           ),
         )),
       );
@@ -705,9 +1088,9 @@ window.__ModuleLoader__.load({
       return h('p', { className: 'bu-secondary' }, t('workspace.loading'));
     }
 
-    function renderWorkspaceContent(state, t, locale) {
+    function renderWorkspaceContent(state, t, locale, sortOrder, displayMode) {
       if (state?.phase !== 'ready' || state.data.workspaces.length === 0) return null;
-      return renderWorkspaceList(state.data.workspaces, t, locale);
+      return renderWorkspaceList(state.data.workspaces, sortOrder, t, locale, displayMode);
     }
 
     function selectWorkspaceState(state) {
@@ -727,8 +1110,13 @@ window.__ModuleLoader__.load({
     }) {
       const balanceState = useBalance(selectBalanceState);
       const workspaceState = useWorkspaces(selectWorkspaceState);
+      const [workspaceSort, setWorkspaceSort] = useState('default');
+      const [workspaceSortOpen, setWorkspaceSortOpen] = useState(false);
+      const [workspaceDetailed, setWorkspaceDetailed] = useState(false);
       const statusRef = useRef(null);
       const controllerRef = useRef(null);
+      const workspaceSortRef = useRef(null);
+      const workspaceSortTriggerRef = useRef(null);
       useEffect(() => {
         const controller = new AbortController();
         controllerRef.current = controller;
@@ -739,6 +1127,11 @@ window.__ModuleLoader__.load({
           if (controllerRef.current === controller) controllerRef.current = null;
         };
       }, [loadBalance, loadWorkspaces]);
+      const hasWorkspaceRows = workspaceState?.phase === 'ready'
+        && workspaceState.data.workspaces.length > 0;
+      useEffect(() => {
+        if (!hasWorkspaceRows) setWorkspaceSortOpen(false);
+      }, [hasWorkspaceRows]);
       const locale = currentLocale();
       const balanceBusy = isBusyState(balanceState);
       const workspaceBusy = isBusyState(workspaceState);
@@ -753,6 +1146,31 @@ window.__ModuleLoader__.load({
       const retryBalance = () => {
         statusRef.current?.focus();
         void loadBalance(controllerRef.current?.signal);
+      };
+      const toggleWorkspaceSort = () => {
+        setWorkspaceSortOpen((isOpen) => !isOpen);
+      };
+      const toggleWorkspaceDisplay = () => {
+        setWorkspaceDetailed((isDetailed) => !isDetailed);
+      };
+      const changeWorkspaceSort = (nextSort) => {
+        if (!WORKSPACE_SORT_ORDERS.includes(nextSort)) return;
+        setWorkspaceSort(nextSort);
+        setWorkspaceSortOpen(false);
+        workspaceSortTriggerRef.current?.focus();
+      };
+      const closeWorkspaceSortOnBlur = (event) => {
+        const nextTarget = event.relatedTarget;
+        if (nextTarget === null || !event.currentTarget.contains(nextTarget)) {
+          setWorkspaceSortOpen(false);
+        }
+      };
+      const closeWorkspaceSortOnEscape = (event) => {
+        if (event.key !== 'Escape' || !workspaceSortOpen) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setWorkspaceSortOpen(false);
+        workspaceSortTriggerRef.current?.focus();
       };
       return h(
         'div',
@@ -793,7 +1211,40 @@ window.__ModuleLoader__.load({
         h(
           'section',
           { className: 'bu-section', 'aria-label': t('workspace.title') },
-          h('h3', { className: 'bu-section-title' }, t('workspace.title')),
+          h(
+            'div',
+            { className: 'bu-workspace-header' },
+            h('h3', { className: 'bu-section-title' }, t('workspace.title')),
+            hasWorkspaceRows
+              ? h(
+                'div',
+                { className: 'bu-workspace-controls' },
+                renderWorkspaceSort(
+                  workspaceSort,
+                  workspaceSortOpen,
+                  t,
+                  {
+                    containerRef: workspaceSortRef,
+                    triggerRef: workspaceSortTriggerRef,
+                    onToggle: toggleWorkspaceSort,
+                    onSelect: changeWorkspaceSort,
+                    onBlur: closeWorkspaceSortOnBlur,
+                    onKeyDown: closeWorkspaceSortOnEscape,
+                  },
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'bu-button bu-workspace-display-toggle',
+                    'aria-pressed': workspaceDetailed,
+                    onClick: toggleWorkspaceDisplay,
+                  },
+                  t('workspace.display.toggle'),
+                ),
+              )
+              : null,
+          ),
           h(
             'div',
             {
@@ -804,7 +1255,19 @@ window.__ModuleLoader__.load({
             },
             renderWorkspaceStatus(workspaceState, t, locale),
           ),
-          renderWorkspaceContent(workspaceState, t, locale),
+          renderWorkspaceTotal(
+            workspaceState,
+            t,
+            locale,
+            workspaceDetailed ? 'detailed' : 'compact',
+          ),
+          renderWorkspaceContent(
+            workspaceState,
+            t,
+            locale,
+            workspaceSort,
+            workspaceDetailed ? 'detailed' : 'compact',
+          ),
         ),
         h('style', {
           'data-balance-usage': 'styles',

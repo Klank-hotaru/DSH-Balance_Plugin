@@ -36,6 +36,8 @@ function loadDefinition(documentLanguage = null) {
 function createPlugin(documentLanguage = null) {
   const definition = loadDefinition(documentLanguage);
   const effects = [];
+  const stateSlots = [];
+  let useStateCursor = 0;
   const React = {
     createElement(type, props, ...children) {
       return { type, props: props ?? {}, children };
@@ -46,11 +48,22 @@ function createPlugin(documentLanguage = null) {
     useRef(initial) {
       return { current: initial };
     },
+    useState(initial) {
+      const index = useStateCursor;
+      useStateCursor += 1;
+      if (!Object.hasOwn(stateSlots, index)) stateSlots[index] = initial;
+      return [stateSlots[index], (next) => {
+        stateSlots[index] = typeof next === 'function' ? next(stateSlots[index]) : next;
+      }];
+    },
   };
   const plugin = definition.factory((name) => {
     assert.equal(name, 'react');
     return React;
   });
+  plugin.beginRender = () => {
+    useStateCursor = 0;
+  };
   return { definition, plugin, effects };
 }
 
@@ -100,6 +113,7 @@ function createRuntime(plugin) {
   };
   plugin.apply(ctx);
   return {
+    beginRender: plugin.beginRender,
     registrations,
     injectedSlots,
     dictionaries,
@@ -116,9 +130,9 @@ function createRuntime(plugin) {
 
 function collectText(node) {
   if (typeof node === 'string') return node;
-  if (Array.isArray(node)) return node.map(collectText).join(' ');
+  if (Array.isArray(node)) return node.map(collectText).filter(Boolean).join(' ');
   if (node !== null && typeof node === 'object' && Array.isArray(node.children)) {
-    return node.children.map(collectText).join(' ');
+    return node.children.map(collectText).filter(Boolean).join(' ');
   }
   return '';
 }
@@ -140,6 +154,7 @@ function findNodes(node, type, matches = []) {
 function renderSection(runtime, section, state, props = {}) {
   const { workspaceState, ...rest } = props;
   const effectiveWorkspaceState = workspaceState ?? { phase: 'loading' };
+  runtime.beginRender();
   return section.component({
     t: runtime.locale.bind('balanceUsage'),
     useBalance: (selector) => selector(state),
@@ -148,6 +163,64 @@ function renderSection(runtime, section, state, props = {}) {
     loadWorkspaces: async () => {},
     ...rest,
   });
+}
+
+function findWorkspaceSort(page) {
+  return findNodes(page, 'button')
+    .find((node) => node.props.className === 'bu-workspace-sort-trigger');
+}
+
+function findWorkspaceDisplayToggle(page) {
+  return findNodes(page, 'button')
+    .find((node) => node.props.className === 'bu-button bu-workspace-display-toggle');
+}
+
+function findWorkspaceSortOptions(page) {
+  return findNodes(page, 'button')
+    .filter((node) => node.props.className === 'bu-workspace-sort-option');
+}
+
+function findWorkspaceSortOption(page, value) {
+  return findWorkspaceSortOptions(page)
+    .find((node) => node.props['data-workspace-sort'] === value);
+}
+
+function selectedWorkspaceSort(page) {
+  return findWorkspaceSortOptions(page)
+    .find((node) => node.props['aria-pressed'] === true)
+    ?.props['data-workspace-sort'];
+}
+
+function workspaceRows(page) {
+  return findNodes(page, 'li');
+}
+
+function workspaceRowTitles(page) {
+  return workspaceRows(page).map((row) => collectText(
+    findNodes(row, 'span')
+      .find((node) => node.props.className === 'bu-workspace-name'),
+  ));
+}
+
+function workspaceTokenValues(page) {
+  return workspaceRows(page).flatMap((row) => findNodes(row, 'span')
+    .filter((node) => node.props.className === 'bu-workspace-token-value'));
+}
+
+function workspaceTotal(page) {
+  return findNodes(page, 'div')
+    .find((node) => node.props.className === 'bu-workspace-total');
+}
+
+function workspaceTotalTokenValue(page) {
+  return findNodes(workspaceTotal(page), 'span')
+    .find((node) => node.props.className === 'bu-workspace-token-value');
+}
+
+function selectWorkspaceSort(page, value) {
+  const option = findWorkspaceSortOption(page, value);
+  assert.ok(option, `workspace sort option ${value} must be rendered`);
+  option.props.onClick();
 }
 
 function balancePayload(currency, totalBalance, grantedBalance, toppedUpBalance) {
@@ -397,7 +470,7 @@ test('page mounts with parallel loads and disables refresh while busy', () => {
     },
   });
 
-  assert.equal(effects.length, 1);
+  assert.equal(effects.length, 2);
   const cleanup = effects[0]();
   assert.equal(balanceSignals.length, 1);
   assert.equal(workspaceSignals.length, 1);
@@ -572,7 +645,7 @@ test('renders balance and workspace failures independently', () => {
   assert.equal(workspaceFailedText.includes('healthy'), false);
 });
 
-test('renders workspaces in order with exact tokens and duplicate-title paths', () => {
+test('renders workspaces in default order with compact tokens and duplicate-title paths', () => {
   const { plugin } = createPlugin();
   const runtime = createRuntime(plugin);
   const section = runtime.find('settings.section');
@@ -606,15 +679,15 @@ test('renders workspaces in order with exact tokens and duplicate-title paths', 
     },
   });
   const text = collectText(page);
-  assert.match(text, /12,345,678 tokens/);
-  assert.match(text, /3,100,000 tokens/);
+  assert.match(text, /12\.35M tokens/);
+  assert.match(text, /3\.10M tokens/);
   assert.match(text, /0 tokens/);
   assert.match(text, /C:\\code\\docs-a/);
   assert.match(text, /C:\\code\\docs-b/);
   assert.equal(text.includes('C:\\code\\my-project'), false);
   assert.match(text, /更新于 \d{1,2}:\d{2}/);
 
-  const rows = findNodes(page, 'li');
+  const rows = workspaceRows(page);
   assert.equal(rows.length, 3);
   const statusRegions = findNodes(page, 'div')
     .filter((node) => node.props.role === 'status');
@@ -622,9 +695,11 @@ test('renders workspaces in order with exact tokens and duplicate-title paths', 
   for (const region of statusRegions) {
     assert.equal(findNodes(region, 'li').length, 0);
   }
-  assert.match(collectText(rows[0]), /^my-project\s+12,345,678 tokens$/);
+  assert.match(collectText(rows[0]), /^my-project\s+12\.35M tokens$/);
   assert.match(collectText(rows[1]), /^docs C:\\code\\docs-a 0 tokens$/);
-  assert.match(collectText(rows[2]), /^docs C:\\code\\docs-b 3,100,000 tokens$/);
+  assert.match(collectText(rows[2]), /^docs C:\\code\\docs-b 3\.10M tokens$/);
+  assert.equal(workspaceTokenValues(page)
+    .every((node) => node.props.title === undefined), true);
 });
 
 test('shows workspace loading, empty, unavailable, and error states', () => {
@@ -677,27 +752,638 @@ test('shows workspace loading, empty, unavailable, and error states', () => {
   assert.match(enText, /Updated at/);
 });
 
-test('formats workspace token totals with the document locale grouping', () => {
+test('formats compact and detailed tokens with the document locale', () => {
   const { plugin } = createPlugin('de-DE');
   const runtime = createRuntime(plugin);
   const section = runtime.find('settings.section');
-  const text = collectText(renderSection(runtime, section, { phase: 'loading' }, {
+  const workspaceState = {
+    phase: 'ready',
+    data: {
+      status: 'ok',
+      updatedAt: '2026-12-30T02:30:00.000Z',
+      workspaces: [{
+        id: 'w1',
+        title: 'Projekt',
+        mainDirectory: '/repo/projekt',
+        tokens: 12345678,
+      }],
+    },
+  };
+  const page = renderSection(runtime, section, { phase: 'loading' }, { workspaceState });
+
+  assert.match(collectText(page), /12,35M tokens/);
+  const [tokenValue] = workspaceTokenValues(page);
+  assert.equal(collectText(tokenValue), '12,35M');
+  assert.equal(tokenValue.props.title, undefined);
+  findWorkspaceDisplayToggle(page).props.onClick();
+  const detailedPage = renderSection(runtime, section, { phase: 'loading' }, { workspaceState });
+  assert.match(collectText(detailedPage), /12\.345\.678 tokens/);
+  assert.equal(collectText(workspaceTokenValues(detailedPage)[0]), '12.345.678');
+});
+
+test('formats compact token units, fixed decimals, and rounding', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const cases = [
+    [9999, '9,999'],
+    [10000, '10.00K'],
+    [12345, '12.35K'],
+    [123456, '123.46K'],
+    [999999, '1.00M'],
+    [1000000, '1.00M'],
+    [1234567, '1.23M'],
+    [1235000, '1.24M'],
+    [1250000000, '1.25B'],
+    [1000000000000, '1.00T'],
+    [1000000000000000, '1.00P'],
+    [Number.MAX_SAFE_INTEGER, '9.01P'],
+  ];
+  const page = renderSection(runtime, section, { phase: 'loading' }, {
     workspaceState: {
       phase: 'ready',
-      data: {
-        status: 'ok',
-        updatedAt: '2026-12-30T02:30:00.000Z',
-        workspaces: [{
-          id: 'w1',
-          title: 'Projekt',
-          mainDirectory: '/repo/projekt',
-          tokens: 12345678,
-        }],
-      },
+      data: workspacePayload(cases.map(([tokens], index) => ({
+        id: `w${index}`,
+        title: `workspace-${index}`,
+        mainDirectory: `/repo/${index}`,
+        tokens,
+      }))),
     },
-  }));
+  });
 
-  assert.match(text, /12\.345\.678 tokens/);
+  const tokenValues = workspaceTokenValues(page);
+  assert.equal(tokenValues.length, cases.length);
+  cases.forEach(([tokens, display], index) => {
+    assert.equal(collectText(tokenValues[index]), display, String(tokens));
+    assert.equal(tokenValues[index].props.title, undefined, String(tokens));
+  });
+  assert.equal(findNodes(page, 'span')
+    .some((node) => node.props.className === 'bu-visually-hidden'), false);
+  assert.equal(findNodes(page, 'span')
+    .some((node) => node.props.title !== undefined), false);
+  assert.ok(workspaceTotalTokenValue(page));
+});
+
+test('shows total usage across every workspace and keeps it independent of sorting', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const workspaceState = {
+    phase: 'ready',
+    data: workspacePayload([
+      {
+        id: 'w1',
+        title: 'alpha',
+        mainDirectory: '/repo/alpha',
+        tokens: 10000,
+      },
+      {
+        id: 'w2',
+        title: 'beta',
+        mainDirectory: '/repo/beta',
+        tokens: 0,
+      },
+      {
+        id: 'w3',
+        title: 'gamma',
+        mainDirectory: '/repo/gamma',
+        tokens: 123456789,
+      },
+      {
+        id: 'w4',
+        title: 'delta',
+        mainDirectory: '/repo/delta',
+        tokens: 500,
+      },
+    ]),
+  };
+  const page = renderSection(runtime, section, { phase: 'loading' }, { workspaceState });
+  const total = workspaceTotal(page);
+  assert.ok(total);
+  assert.match(collectText(total), /^总计用量\s+123\.47M tokens$/u);
+  const totalValue = workspaceTotalTokenValue(page);
+  assert.equal(collectText(totalValue), '123.47M');
+  assert.equal(totalValue.props.title, undefined);
+
+  selectWorkspaceSort(page, 'tokens-descending');
+  const sortedPage = renderSection(runtime, section, { phase: 'loading' }, { workspaceState });
+  assert.equal(selectedWorkspaceSort(sortedPage), 'tokens-descending');
+  assert.match(collectText(workspaceTotal(sortedPage)), /^总计用量\s+123\.47M tokens$/u);
+  assert.equal(workspaceTotalTokenValue(sortedPage).props.title, undefined);
+
+  const zeroPage = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: {
+      phase: 'ready',
+      data: workspacePayload([{
+        id: 'zero',
+        title: 'empty',
+        mainDirectory: '/repo/empty',
+        tokens: 0,
+      }]),
+    },
+  });
+  assert.match(collectText(workspaceTotal(zeroPage)), /^总计用量\s+0 tokens$/u);
+});
+
+test('keeps total usage unavailable when any workspace total is unavailable', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const page = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: {
+      phase: 'ready',
+      data: workspacePayload([
+        {
+          id: 'w1',
+          title: 'alpha',
+          mainDirectory: '/repo/alpha',
+          tokens: 42,
+        },
+        {
+          id: 'w2',
+          title: 'broken',
+          mainDirectory: '/repo/broken',
+          tokens: null,
+        },
+        {
+          id: 'w3',
+          title: 'gamma',
+          mainDirectory: '/repo/gamma',
+          tokens: 100,
+        },
+      ]),
+    },
+  });
+
+  assert.match(collectText(workspaceTotal(page)), /^总计用量 暂不可用$/u);
+  assert.equal(workspaceTotalTokenValue(page), undefined);
+  assert.equal(collectText(workspaceTotal(page)).includes('142'), false);
+});
+
+test('sums large workspace totals without losing integer precision', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const workspaceState = {
+    phase: 'ready',
+    data: workspacePayload([
+      {
+        id: 'w1',
+        title: 'alpha',
+        mainDirectory: '/repo/alpha',
+        tokens: Number.MAX_SAFE_INTEGER,
+      },
+      {
+        id: 'w2',
+        title: 'beta',
+        mainDirectory: '/repo/beta',
+        tokens: Number.MAX_SAFE_INTEGER,
+      },
+    ]),
+  };
+  const page = renderSection(runtime, section, { phase: 'loading' }, { workspaceState });
+
+  const totalValue = workspaceTotalTokenValue(page);
+  assert.equal(collectText(totalValue), '18.01P');
+  findWorkspaceDisplayToggle(page).props.onClick();
+  const detailedPage = renderSection(runtime, section, { phase: 'loading' }, { workspaceState });
+  assert.equal(
+    collectText(workspaceTotalTokenValue(detailedPage)),
+    '18,014,398,509,481,982',
+  );
+});
+
+test('toggles all workspace and total tokens between compact and detailed display', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const workspaceState = {
+    phase: 'ready',
+    data: workspacePayload([
+      {
+        id: 'w1',
+        title: 'alpha',
+        mainDirectory: '/repo/alpha',
+        tokens: 12345678,
+      },
+      {
+        id: 'w2',
+        title: 'beta',
+        mainDirectory: '/repo/beta',
+        tokens: 3100000,
+      },
+    ]),
+  };
+  const render = (state = { workspaceState }) => renderSection(
+    runtime,
+    section,
+    { phase: 'loading' },
+    state,
+  );
+  const page = render();
+
+  const controls = findNodes(page, 'div')
+    .find((node) => node.props.className === 'bu-workspace-controls');
+  assert.ok(controls);
+  const controlChildren = controls.children.filter(
+    (node) => node !== null && typeof node === 'object',
+  );
+  assert.equal(controlChildren.length, 2);
+  assert.equal(controlChildren[0].props.className, 'bu-workspace-sort');
+  assert.equal(
+    controlChildren[1].props.className,
+    'bu-button bu-workspace-display-toggle',
+  );
+  const toggle = findWorkspaceDisplayToggle(page);
+  assert.equal(toggle.props.type, 'button');
+  assert.equal(collectText(toggle), '切换显示');
+  assert.equal(toggle.props['aria-pressed'], false);
+  assert.deepEqual(workspaceTokenValues(page).map(collectText), ['12.35M', '3.10M']);
+  assert.equal(collectText(workspaceTotalTokenValue(page)), '15.45M');
+  assert.equal(findNodes(page, 'span').some((node) => node.props.title !== undefined), false);
+
+  toggle.props.onClick();
+  const detailedPage = render();
+  assert.equal(findWorkspaceDisplayToggle(detailedPage).props['aria-pressed'], true);
+  assert.deepEqual(
+    workspaceTokenValues(detailedPage).map(collectText),
+    ['12,345,678', '3,100,000'],
+  );
+  assert.equal(collectText(workspaceTotalTokenValue(detailedPage)), '15,445,678');
+  assert.equal(findNodes(detailedPage, 'span')
+    .some((node) => node.props.title !== undefined), false);
+
+  selectWorkspaceSort(detailedPage, 'tokens-ascending');
+  const sortedDetailedPage = render();
+  assert.deepEqual(workspaceRowTitles(sortedDetailedPage), ['beta', 'alpha']);
+  assert.deepEqual(
+    workspaceTokenValues(sortedDetailedPage).map(collectText),
+    ['3,100,000', '12,345,678'],
+  );
+  assert.equal(findWorkspaceDisplayToggle(sortedDetailedPage).props['aria-pressed'], true);
+
+  const refreshingPage = render({
+    workspaceState: { ...workspaceState, refreshing: true },
+  });
+  assert.deepEqual(
+    workspaceTokenValues(refreshingPage).map(collectText),
+    ['3,100,000', '12,345,678'],
+  );
+  findWorkspaceDisplayToggle(refreshingPage).props.onClick();
+  const compactAgainPage = render();
+  assert.equal(findWorkspaceDisplayToggle(compactAgainPage).props['aria-pressed'], false);
+  assert.deepEqual(
+    workspaceTokenValues(compactAgainPage).map(collectText),
+    ['3.10M', '12.35M'],
+  );
+  assert.equal(collectText(workspaceTotalTokenValue(compactAgainPage)), '15.45M');
+
+  const reopenedPlugin = createPlugin().plugin;
+  const reopenedRuntime = createRuntime(reopenedPlugin);
+  const reopenedSection = reopenedRuntime.find('settings.section');
+  const reopenedPage = renderSection(reopenedRuntime, reopenedSection, { phase: 'loading' }, {
+    workspaceState,
+  });
+  assert.equal(findWorkspaceDisplayToggle(reopenedPage).props['aria-pressed'], false);
+  assert.deepEqual(workspaceTokenValues(reopenedPage).map(collectText), ['12.35M', '3.10M']);
+});
+
+test('shows the workspace total only for a ready non-empty snapshot', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const ready = (data, extras = {}) => ({ phase: 'ready', data, ...extras });
+  const workspace = {
+    id: 'w1',
+    title: 'alpha',
+    mainDirectory: '/repo/alpha',
+    tokens: 42,
+  };
+
+  assert.equal(workspaceTotal(renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: { phase: 'loading' },
+  })), undefined);
+  assert.equal(workspaceTotal(renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: ready(workspacePayload([])),
+  })), undefined);
+  assert.equal(workspaceTotal(renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: { phase: 'error', reason: 'unavailable' },
+  })), undefined);
+  assert.equal(findWorkspaceDisplayToggle(renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: { phase: 'loading' },
+  })), undefined);
+  assert.equal(findWorkspaceDisplayToggle(renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: ready(workspacePayload([])),
+  })), undefined);
+
+  const stalePage = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: ready(workspacePayload([workspace]), {
+      refreshing: true,
+      reason: 'network-error',
+    }),
+  });
+  assert.match(collectText(workspaceTotal(stalePage)), /^总计用量\s+42 tokens$/u);
+  assert.ok(findWorkspaceDisplayToggle(stalePage));
+});
+
+test('sorts workspaces by exact tokens with stable ties and unavailable rows last', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const workspaces = [
+    {
+      id: 'w1',
+      title: 'alpha',
+      mainDirectory: '/repo/alpha',
+      tokens: 1234100,
+    },
+    {
+      id: 'w2',
+      title: 'beta',
+      mainDirectory: '/repo/beta',
+      tokens: null,
+    },
+    {
+      id: 'w3',
+      title: 'gamma',
+      mainDirectory: '/repo/gamma',
+      tokens: 10000,
+    },
+    {
+      id: 'w4',
+      title: 'delta',
+      mainDirectory: '/repo/delta',
+      tokens: 1234000,
+    },
+    {
+      id: 'w5',
+      title: 'epsilon',
+      mainDirectory: '/repo/epsilon',
+      tokens: null,
+    },
+    {
+      id: 'w6',
+      title: 'zeta',
+      mainDirectory: '/repo/zeta',
+      tokens: 2000000,
+    },
+    {
+      id: 'w7',
+      title: 'eta',
+      mainDirectory: '/repo/eta',
+      tokens: 10000,
+    },
+    {
+      id: 'w8',
+      title: 'theta',
+      mainDirectory: '/repo/theta',
+      tokens: 500,
+    },
+  ];
+  const originalIds = workspaces.map((workspace) => workspace.id);
+  const workspaceState = (data, extras = {}) => ({
+    phase: 'ready',
+    data,
+    ...extras,
+  });
+  const page = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: workspaceState(workspacePayload(workspaces)),
+  });
+
+  const initialSort = findWorkspaceSort(page);
+  assert.ok(initialSort);
+  assert.equal(initialSort.props.type, 'button');
+  assert.equal(initialSort.props['aria-expanded'], false);
+  assert.equal(initialSort.props['aria-label'], '排序：默认顺序');
+  assert.equal(initialSort.props['aria-controls'], 'bu-workspace-sort-panel');
+  assert.equal(findNodes(page, 'select').length, 0);
+  assert.deepEqual(
+    findWorkspaceSortOptions(page).map((node) => ({
+      value: node.props['data-workspace-sort'],
+      label: collectText(node),
+    })),
+    [
+      { value: 'default', label: '默认顺序' },
+      { value: 'tokens-ascending', label: 'Token 从少到多' },
+      { value: 'tokens-descending', label: 'Token 从多到少' },
+    ],
+  );
+  const sortLabel = findNodes(page, 'span')
+    .find((node) => node.props.className === 'bu-workspace-sort');
+  assert.ok(sortLabel);
+  assert.match(collectText(sortLabel), /排序/);
+  assert.equal(selectedWorkspaceSort(page), 'default');
+  assert.deepEqual(
+    workspaceRowTitles(page),
+    ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta'],
+  );
+
+  selectWorkspaceSort(page, 'tokens-ascending');
+  const ascendingPage = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: workspaceState(workspacePayload(workspaces)),
+  });
+  assert.equal(selectedWorkspaceSort(ascendingPage), 'tokens-ascending');
+  assert.deepEqual(
+    workspaceRowTitles(ascendingPage),
+    ['theta', 'gamma', 'eta', 'delta', 'alpha', 'zeta', 'beta', 'epsilon'],
+  );
+  assert.deepEqual(
+    workspaceTokenValues(ascendingPage).slice(3, 5).map(collectText),
+    ['1.23M', '1.23M'],
+  );
+
+  selectWorkspaceSort(ascendingPage, 'tokens-descending');
+  const descendingPage = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: workspaceState(workspacePayload(workspaces)),
+  });
+  assert.equal(selectedWorkspaceSort(descendingPage), 'tokens-descending');
+  assert.deepEqual(
+    workspaceRowTitles(descendingPage),
+    ['zeta', 'alpha', 'delta', 'gamma', 'eta', 'theta', 'beta', 'epsilon'],
+  );
+  assert.deepEqual(workspaces.map((workspace) => workspace.id), originalIds);
+
+  const refreshed = [
+    {
+      id: 'n1',
+      title: 'updated-a',
+      mainDirectory: '/repo/a',
+      tokens: 3000000,
+    },
+    {
+      id: 'n2',
+      title: 'updated-b',
+      mainDirectory: '/repo/b',
+      tokens: 1000000,
+    },
+    {
+      id: 'n3',
+      title: 'updated-c',
+      mainDirectory: '/repo/c',
+      tokens: 5000000,
+    },
+  ];
+  const refreshedPage = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: workspaceState(workspacePayload(refreshed), { refreshing: true }),
+  });
+  assert.equal(selectedWorkspaceSort(refreshedPage), 'tokens-descending');
+  assert.deepEqual(
+    workspaceRowTitles(refreshedPage),
+    ['updated-c', 'updated-a', 'updated-b'],
+  );
+  const stalePage = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: workspaceState(workspacePayload(refreshed), {
+      reason: 'network-error',
+    }),
+  });
+  assert.equal(selectedWorkspaceSort(stalePage), 'tokens-descending');
+  assert.deepEqual(
+    workspaceRowTitles(stalePage),
+    ['updated-c', 'updated-a', 'updated-b'],
+  );
+
+  selectWorkspaceSort(stalePage, 'default');
+  const defaultAgainPage = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: workspaceState(workspacePayload(refreshed)),
+  });
+  assert.equal(selectedWorkspaceSort(defaultAgainPage), 'default');
+  assert.deepEqual(
+    workspaceRowTitles(defaultAgainPage),
+    ['updated-a', 'updated-b', 'updated-c'],
+  );
+
+  const reopened = createPlugin().plugin;
+  const reopenedRuntime = createRuntime(reopened);
+  const reopenedSection = reopenedRuntime.find('settings.section');
+  const reopenedPage = renderSection(reopenedRuntime, reopenedSection, { phase: 'loading' }, {
+    workspaceState: workspaceState(workspacePayload(refreshed)),
+  });
+  assert.equal(selectedWorkspaceSort(reopenedPage), 'default');
+});
+
+test('workspace sort panel supports pointer, Escape, blur, and focus restoration', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const workspaceState = {
+    phase: 'ready',
+    data: workspacePayload([{
+      id: 'w1',
+      title: 'alpha',
+      mainDirectory: '/repo/alpha',
+      tokens: 42,
+    }]),
+  };
+  const render = () => renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState,
+  });
+  const panelOf = (page) => findNodes(page, 'div')
+    .find((node) => node.props.className === 'bu-workspace-sort-panel');
+  const fieldOf = (page) => findNodes(page, 'span')
+    .find((node) => node.props.className === 'bu-workspace-sort-field');
+
+  let page = render();
+  let trigger = findWorkspaceSort(page);
+  assert.equal(trigger.props['aria-expanded'], false);
+  assert.equal(panelOf(page).props.hidden, true);
+  trigger.props.onClick();
+  page = render();
+  trigger = findWorkspaceSort(page);
+  assert.equal(trigger.props['aria-expanded'], true);
+  assert.equal(panelOf(page).props.hidden, false);
+  assert.equal(trigger.props['aria-controls'], panelOf(page).props.id);
+
+  let focusCalls = 0;
+  trigger.props.ref.current = {
+    focus() {
+      focusCalls += 1;
+    },
+  };
+  selectWorkspaceSort(page, 'tokens-ascending');
+  assert.equal(focusCalls, 1);
+  page = render();
+  assert.equal(selectedWorkspaceSort(page), 'tokens-ascending');
+  assert.equal(findWorkspaceSort(page).props['aria-expanded'], false);
+  assert.equal(panelOf(page).props.hidden, true);
+
+  trigger = findWorkspaceSort(page);
+  trigger.props.onClick();
+  page = render();
+  trigger = findWorkspaceSort(page);
+  const insideOption = findWorkspaceSortOption(page, 'default');
+  fieldOf(page).props.onBlur({
+    currentTarget: { contains: (target) => target === insideOption },
+    relatedTarget: insideOption,
+  });
+  page = render();
+  assert.equal(findWorkspaceSort(page).props['aria-expanded'], true);
+
+  trigger = findWorkspaceSort(page);
+  let escapeFocusCalls = 0;
+  let escapePrevented = false;
+  let escapeStopped = false;
+  trigger.props.ref.current = {
+    focus() {
+      escapeFocusCalls += 1;
+    },
+  };
+  fieldOf(page).props.onKeyDown({
+    key: 'Escape',
+    preventDefault() {
+      escapePrevented = true;
+    },
+    stopPropagation() {
+      escapeStopped = true;
+    },
+  });
+  assert.equal(escapePrevented, true);
+  assert.equal(escapeStopped, true);
+  assert.equal(escapeFocusCalls, 1);
+  page = render();
+  assert.equal(findWorkspaceSort(page).props['aria-expanded'], false);
+
+  trigger = findWorkspaceSort(page);
+  trigger.props.onClick();
+  page = render();
+  fieldOf(page).props.onBlur({
+    currentTarget: { contains: () => false },
+    relatedTarget: null,
+  });
+  page = render();
+  assert.equal(findWorkspaceSort(page).props['aria-expanded'], false);
+  assert.equal(panelOf(page).props.hidden, true);
+});
+
+test('shows workspace sorting only when a non-empty snapshot is available', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const ready = (data, extras = {}) => ({ phase: 'ready', data, ...extras });
+
+  const loadingPage = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: { phase: 'loading' },
+  });
+  assert.equal(findWorkspaceSort(loadingPage), undefined);
+
+  const emptyPage = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: ready(workspacePayload([])),
+  });
+  assert.equal(findWorkspaceSort(emptyPage), undefined);
+
+  const errorPage = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: { phase: 'error', reason: 'unavailable' },
+  });
+  assert.equal(findWorkspaceSort(errorPage), undefined);
+
+  const stalePage = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: ready(workspacePayload([{
+      id: 'w1',
+      title: 'alpha',
+      mainDirectory: '/repo/alpha',
+      tokens: null,
+    }]), { reason: 'network-error' }),
+  });
+  assert.ok(findWorkspaceSort(stalePage));
 });
 
 test('store coalesces concurrent balance loads and rereads after completion', async () => {
@@ -1217,6 +1903,7 @@ test('page uses host theme tokens and native control interaction states', () => 
     '--dsw-alias-state-business-primary',
     '--dsw-alias-interactive-bg-hover',
     '--dsw-alias-interactive-bg-active',
+    '--dsw-alias-bg-overlay',
     '--dsw-radius-sm',
     '--dsw-radius-xl',
     '--dsw-focus-ring-width',
@@ -1244,6 +1931,30 @@ test('page uses host theme tokens and native control interaction states', () => 
     /\.bu-status-insufficient::before \{[^}]*background: var\(--dsw-alias-state-warn-primary\);/u,
   );
   assert.match(css, /\.bu-workspace-row:last-child/u);
+  assert.match(css, /\.bu-workspace-sort-trigger \{[^}]*cursor: pointer;/u);
+  assert.match(css, /\.bu-workspace-sort-trigger:focus-visible/u);
+  assert.match(
+    css,
+    /\.bu-workspace-sort-panel \{[^}]*background: var\(--dsw-alias-bg-overlay\);/u,
+  );
+  assert.match(css, /\.bu-workspace-sort-panel\[hidden\]/u);
+  assert.match(css, /\.bu-workspace-sort-option:focus-visible/u);
+  assert.match(css, /\.bu-workspace-controls \{[^}]*justify-content: flex-end;/u);
+  assert.match(css, /\.bu-workspace-display-toggle \{[^}]*white-space: nowrap;/u);
+  assert.match(
+    css,
+    /\.bu-workspace-display-toggle\[aria-pressed='true'\] \{[^}]*background:/u,
+  );
+  assert.match(
+    css,
+    /aria-pressed='true'\] \{[^}]*var\(--dsw-alias-interactive-bg-hover\);/u,
+  );
+  assert.match(
+    css,
+    /\.bu-workspace-total \{[^}]*background: var\(--dsw-alias-settings-card-fill\);/u,
+  );
+  assert.match(css, /\.bu-workspace-total-tokens \{[^}]*font-variant-numeric: tabular-nums;/u);
+  assert.match(css, /\.bu-workspace-tokens \{[^}]*display: inline-flex;/u);
 
   const refresh = findNodes(page, 'button')
     .find((node) => collectText(node) === '刷新');
