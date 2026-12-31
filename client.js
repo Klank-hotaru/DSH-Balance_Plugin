@@ -54,6 +54,8 @@ window.__ModuleLoader__.load({
         'workspace.sort.ascending': 'Token 从少到多',
         'workspace.sort.descending': 'Token 从多到少',
         'workspace.display.toggle': '切换显示',
+        'workspace.expand': '展开',
+        'workspace.collapse': '收起',
         'workspace.total.label': '总计用量',
         'workspace.tokens': 'tokens',
         'workspace.tokens.one': 'tokens',
@@ -104,6 +106,8 @@ window.__ModuleLoader__.load({
         'workspace.sort.ascending': 'Tokens: low to high',
         'workspace.sort.descending': 'Tokens: high to low',
         'workspace.display.toggle': 'Toggle display',
+        'workspace.expand': 'Expand',
+        'workspace.collapse': 'Collapse',
         'workspace.total.label': 'Total usage',
         'workspace.tokens': 'tokens',
         'workspace.tokens.one': 'token',
@@ -145,6 +149,7 @@ window.__ModuleLoader__.load({
     const WORKSPACE_SORT_ORDERS = Object.freeze(
       WORKSPACE_SORT_OPTIONS.map((option) => option.value),
     );
+    const WORKSPACE_DEFAULT_VISIBLE_COUNT = 5;
     const TOKEN_COMPACT_THRESHOLD = 10_000n;
     const TOKEN_DECIMAL_SCALE = 100n;
     const TOKEN_UNIT_ROLLOVER = 1_000n;
@@ -187,7 +192,6 @@ window.__ModuleLoader__.load({
 .bu-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
   min-width: 0;
 }
 
@@ -213,12 +217,26 @@ window.__ModuleLoader__.load({
   min-width: 0;
 }
 
-.bu-balance-header {
+.bu-section-header {
   display: flex;
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+
+.bu-updated-at {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.bu-section-meta {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   min-width: 0;
 }
@@ -295,6 +313,10 @@ window.__ModuleLoader__.load({
 
 .bu-status-insufficient::before {
   background: var(--dsw-alias-state-warn-primary);
+}
+
+.bu-balance-status {
+  margin-left: auto;
 }
 
 .bu-error-body {
@@ -374,20 +396,14 @@ window.__ModuleLoader__.load({
   border-radius: var(--dsw-radius-sm);
 }
 
+.bu-status-region:not(:empty):not(:last-child) {
+  margin-bottom: 10px;
+}
+
 .bu-workspace-status {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  min-width: 0;
-}
-
-.bu-workspace-header {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
   min-width: 0;
 }
 
@@ -410,6 +426,7 @@ window.__ModuleLoader__.load({
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  margin-left: auto;
   min-width: 0;
 }
 
@@ -537,6 +554,24 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
+.bu-workspace-results {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.bu-workspace-expand {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+.bu-workspace-expand-toggle {
+  flex: none;
+  white-space: nowrap;
+}
+
 .bu-workspace-total {
   display: flex;
   flex-direction: row;
@@ -544,6 +579,7 @@ window.__ModuleLoader__.load({
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
+  margin-bottom: 10px;
   min-width: 0;
   padding: 12px 16px;
   border: 0.5px solid var(--dsw-alias-settings-card-stroke);
@@ -836,31 +872,41 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function renderUpdatedAt(state, t, locale, messageKey) {
+      if (state?.phase !== 'ready') return null;
+      const updatedTime = formatUpdatedAt(state.data.updatedAt, locale);
+      if (updatedTime === '') return null;
+      return h(
+        'span',
+        { className: 'bu-secondary bu-updated-at' },
+        t(messageKey, { time: updatedTime }),
+      );
+    }
+
+    function renderBalanceMeta(state, t, locale) {
+      if (state?.phase !== 'ready') return [];
+      const data = state.data;
+      const meta = [];
+      const updatedAt = renderUpdatedAt(state, t, locale, 'balance.updatedAt');
+      if (updatedAt !== null) meta.push(updatedAt);
+      meta.push(h(
+        'span',
+        {
+          className: data.isAvailable
+            ? 'bu-status bu-status-available bu-balance-status'
+            : 'bu-status bu-status-insufficient bu-balance-status',
+        },
+        t(data.isAvailable ? 'balance.available' : 'balance.insufficient'),
+      ));
+      return meta;
+    }
+
     function renderBalanceState(state, t, locale, onRetry) {
       if (state?.phase === 'ready') {
         const data = state.data;
-        const updatedTime = formatUpdatedAt(data.updatedAt, locale);
         return h(
           'div',
           { className: 'bu-balance-body' },
-          h(
-            'div',
-            { className: 'bu-balance-header' },
-            h(
-              'span',
-              {
-                className: data.isAvailable
-                  ? 'bu-status bu-status-available'
-                  : 'bu-status bu-status-insufficient',
-              },
-              t(data.isAvailable ? 'balance.available' : 'balance.insufficient'),
-            ),
-            updatedTime === ''
-              ? null
-              : h('span', { className: 'bu-secondary' }, t('balance.updatedAt', {
-                time: updatedTime,
-              })),
-          ),
           state.refreshing === true
             ? h('p', { className: 'bu-secondary' }, t('balance.refreshing'))
             : null,
@@ -1023,16 +1069,11 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function renderWorkspaceList(workspaces, sortOrder, t, locale, displayMode) {
-      if (workspaces.length === 0) {
-        return h('p', { className: 'bu-secondary' }, t('workspace.empty'));
-      }
-      const duplicates = duplicateWorkspaceTitles(workspaces);
-      const sortedWorkspaces = sortWorkspaces(workspaces, sortOrder);
+    function renderWorkspaceList(workspaces, duplicates, t, locale, displayMode) {
       return h(
         'ul',
-        { className: 'bu-workspace-list' },
-        sortedWorkspaces.map((workspace) => h(
+        { id: 'bu-workspace-list', className: 'bu-workspace-list' },
+        workspaces.map((workspace) => h(
           'li',
           { key: workspace.id, className: 'bu-workspace-row' },
           h(
@@ -1063,10 +1104,9 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function renderWorkspaceStatus(state, t, locale) {
+    function renderWorkspaceStatus(state, t) {
       if (state?.phase === 'ready') {
         const data = state.data;
-        const updatedTime = formatUpdatedAt(data.updatedAt, locale);
         const children = [];
         if (data.workspaces.length === 0) {
           children.push(h('p', { className: 'bu-secondary' }, t('workspace.empty')));
@@ -1077,11 +1117,6 @@ window.__ModuleLoader__.load({
         if (state.reason !== undefined) {
           children.push(h('p', { className: 'bu-secondary' }, t('workspace.stale')));
         }
-        if (updatedTime !== '') {
-          children.push(h('p', { className: 'bu-secondary' }, t('workspace.updatedAt', {
-            time: updatedTime,
-          })));
-        }
         if (state.reason !== undefined) children.push(renderWorkspaceError(t));
         if (children.length === 0) return null;
         return h('div', { className: 'bu-workspace-status' }, ...children);
@@ -1090,9 +1125,44 @@ window.__ModuleLoader__.load({
       return h('p', { className: 'bu-secondary' }, t('workspace.loading'));
     }
 
-    function renderWorkspaceContent(state, t, locale, sortOrder, displayMode) {
+    function renderWorkspaceContent(
+      state,
+      t,
+      locale,
+      sortOrder,
+      displayMode,
+      expanded,
+      onToggleExpanded,
+    ) {
       if (state?.phase !== 'ready' || state.data.workspaces.length === 0) return null;
-      return renderWorkspaceList(state.data.workspaces, sortOrder, t, locale, displayMode);
+      const sortedWorkspaces = sortWorkspaces(state.data.workspaces, sortOrder);
+      const hasMore = sortedWorkspaces.length > WORKSPACE_DEFAULT_VISIBLE_COUNT;
+      const visibleWorkspaces = expanded
+        ? sortedWorkspaces
+        : sortedWorkspaces.slice(0, WORKSPACE_DEFAULT_VISIBLE_COUNT);
+      const duplicates = duplicateWorkspaceTitles(state.data.workspaces);
+      return h(
+        'div',
+        { className: 'bu-workspace-results' },
+        renderWorkspaceList(visibleWorkspaces, duplicates, t, locale, displayMode),
+        hasMore
+          ? h(
+            'div',
+            { className: 'bu-workspace-expand' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'bu-button bu-workspace-expand-toggle',
+                'aria-expanded': expanded,
+                'aria-controls': 'bu-workspace-list',
+                onClick: onToggleExpanded,
+              },
+              t(expanded ? 'workspace.collapse' : 'workspace.expand'),
+            ),
+          )
+          : null,
+      );
     }
 
     function selectWorkspaceState(state) {
@@ -1115,6 +1185,7 @@ window.__ModuleLoader__.load({
       const [workspaceSort, setWorkspaceSort] = useState('default');
       const [workspaceSortOpen, setWorkspaceSortOpen] = useState(false);
       const [workspaceDetailed, setWorkspaceDetailed] = useState(false);
+      const [workspaceExpanded, setWorkspaceExpanded] = useState(false);
       const statusRef = useRef(null);
       const controllerRef = useRef(null);
       const workspaceSortRef = useRef(null);
@@ -1154,6 +1225,9 @@ window.__ModuleLoader__.load({
       };
       const toggleWorkspaceDisplay = () => {
         setWorkspaceDetailed((isDetailed) => !isDetailed);
+      };
+      const toggleWorkspaceExpanded = () => {
+        setWorkspaceExpanded((isExpanded) => !isExpanded);
       };
       const changeWorkspaceSort = (nextSort) => {
         if (!WORKSPACE_SORT_ORDERS.includes(nextSort)) return;
@@ -1196,7 +1270,21 @@ window.__ModuleLoader__.load({
         h(
           'section',
           { className: 'bu-section', 'aria-label': t('balance.title') },
-          h('h3', { className: 'bu-section-title' }, t('balance.title')),
+          h(
+            'div',
+            { className: 'bu-section-header' },
+            h('h3', { className: 'bu-section-title' }, t('balance.title')),
+            h(
+              'div',
+              {
+                role: 'status',
+                'aria-live': 'polite',
+                'aria-busy': balanceBusy,
+                className: 'bu-section-meta',
+              },
+              ...renderBalanceMeta(balanceState, t, locale),
+            ),
+          ),
           h(
             'div',
             {
@@ -1215,8 +1303,18 @@ window.__ModuleLoader__.load({
           { className: 'bu-section', 'aria-label': t('workspace.title') },
           h(
             'div',
-            { className: 'bu-workspace-header' },
+            { className: 'bu-section-header' },
             h('h3', { className: 'bu-section-title' }, t('workspace.title')),
+            h(
+              'div',
+              {
+                role: 'status',
+                'aria-live': 'polite',
+                'aria-busy': workspaceBusy,
+                className: 'bu-section-meta',
+              },
+              renderUpdatedAt(workspaceState, t, locale, 'workspace.updatedAt'),
+            ),
             hasWorkspaceRows
               ? h(
                 'div',
@@ -1255,7 +1353,7 @@ window.__ModuleLoader__.load({
               'aria-busy': workspaceBusy,
               className: 'bu-status-region',
             },
-            renderWorkspaceStatus(workspaceState, t, locale),
+            renderWorkspaceStatus(workspaceState, t),
           ),
           renderWorkspaceTotal(
             workspaceState,
@@ -1269,6 +1367,8 @@ window.__ModuleLoader__.load({
             locale,
             workspaceSort,
             workspaceDetailed ? 'detailed' : 'compact',
+            workspaceExpanded,
+            toggleWorkspaceExpanded,
           ),
         ),
         h('style', {

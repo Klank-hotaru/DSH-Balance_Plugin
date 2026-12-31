@@ -175,6 +175,11 @@ function findWorkspaceDisplayToggle(page) {
     .find((node) => node.props.className === 'bu-button bu-workspace-display-toggle');
 }
 
+function findWorkspaceExpandToggle(page) {
+  return findNodes(page, 'button')
+    .find((node) => node.props.className === 'bu-button bu-workspace-expand-toggle');
+}
+
 function findWorkspaceSortOptions(page) {
   return findNodes(page, 'button')
     .filter((node) => node.props.className === 'bu-workspace-sort-option');
@@ -243,6 +248,19 @@ function workspacePayload(workspaces) {
     updatedAt: '2026-12-30T02:30:00.000Z',
     workspaces,
   };
+}
+
+function workspacePreviewPayload(count = 7) {
+  const names = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta'];
+  return workspacePayload(Array.from({ length: count }, (_, index) => {
+    const title = names[index] ?? `workspace-${index + 1}`;
+    return {
+      id: `w${index + 1}`,
+      title,
+      mainDirectory: `/repo/${title}`,
+      tokens: (index + 1) * 10000,
+    };
+  }));
 }
 
 test('client registers one settings section and its matching icon', () => {
@@ -350,6 +368,70 @@ test('renders every currency with total, breakdown, availability, and update tim
   assert.equal(text.includes('1257.9778'), false);
 });
 
+test('places balance metadata and workspace update time in section title rows', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const page = renderSection(runtime, section, {
+    phase: 'ready',
+    data: balancePayload('CNY', '23.41', '3.00', '20.41'),
+  }, {
+    workspaceState: {
+      phase: 'ready',
+      data: workspacePayload([{
+        id: 'w1',
+        title: 'alpha',
+        mainDirectory: '/repo/alpha',
+        tokens: 42,
+      }]),
+    },
+  });
+
+  const [balanceSection, workspaceSection] = findNodes(page, 'section');
+  const balanceHeader = balanceSection.children[0];
+  assert.equal(balanceHeader.props.className, 'bu-section-header');
+  assert.equal(collectText(balanceHeader.children[0]), 'API 余额');
+  const balanceMeta = balanceHeader.children[1];
+  assert.equal(balanceMeta.props.className, 'bu-section-meta');
+  assert.equal(balanceMeta.props.role, 'status');
+  assert.equal(balanceMeta.props['aria-live'], 'polite');
+  assert.match(collectText(balanceMeta.children[0]), /^更新于 \d{1,2}:\d{2}(?: [AP]M)?$/u);
+  assert.equal(
+    balanceMeta.children[1].props.className,
+    'bu-status bu-status-available bu-balance-status',
+  );
+  assert.equal(collectText(balanceMeta.children[1]), '当前可用');
+  const balanceStatusRegion = balanceSection.children[1];
+  assert.equal(balanceStatusRegion.props.role, 'status');
+  assert.equal(collectText(balanceStatusRegion).includes('更新于'), false);
+  assert.equal(collectText(balanceStatusRegion).includes('当前可用'), false);
+
+  const workspaceHeader = workspaceSection.children[0];
+  assert.equal(workspaceHeader.props.className, 'bu-section-header');
+  assert.equal(collectText(workspaceHeader.children[0]), '工作区用量');
+  const workspaceMeta = workspaceHeader.children[1];
+  assert.equal(workspaceMeta.props.className, 'bu-section-meta');
+  assert.equal(workspaceMeta.props.role, 'status');
+  assert.equal(workspaceMeta.props['aria-live'], 'polite');
+  assert.match(collectText(workspaceMeta), /^更新于 \d{1,2}:\d{2}(?: [AP]M)?$/u);
+  assert.equal(findNodes(workspaceMeta, 'button').length, 0);
+  assert.equal(workspaceHeader.children[2].props.className, 'bu-workspace-controls');
+  const workspaceStatusRegion = workspaceSection.children[1];
+  assert.equal(workspaceStatusRegion.props.role, 'status');
+  assert.equal(collectText(workspaceStatusRegion).includes('更新于'), false);
+
+  const loadingPage = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: { phase: 'loading' },
+  });
+  for (const loadingSection of findNodes(loadingPage, 'section')) {
+    const meta = loadingSection.children[0].children[1];
+    assert.equal(meta.props.className, 'bu-section-meta');
+    assert.equal(meta.props.role, 'status');
+    assert.equal(meta.props['aria-live'], 'polite');
+    assert.equal(meta.props.hidden, undefined);
+  }
+});
+
 test('formats amounts with the document locale decimal separator', () => {
   const { plugin } = createPlugin('de-DE');
   const runtime = createRuntime(plugin);
@@ -427,7 +509,7 @@ test('shows distinct balance failure states with a keyboard-accessible retry', (
     const button = findNodes(page, 'button')
       .find((node) => collectText(node) === '重试');
     const statusRegion = findNodes(page, 'div')
-      .find((node) => node.props.role === 'status');
+      .find((node) => node.props.role === 'status' && node.props.tabIndex === -1);
     assert.ok(button, reason);
     assert.ok(statusRegion, reason);
     assert.equal(statusRegion.props.tabIndex, -1, reason);
@@ -799,29 +881,162 @@ test('formats compact token units, fixed decimals, and rounding', () => {
     [1000000000000000, '1.00P'],
     [Number.MAX_SAFE_INTEGER, '9.01P'],
   ];
-  const page = renderSection(runtime, section, { phase: 'loading' }, {
-    workspaceState: {
-      phase: 'ready',
-      data: workspacePayload(cases.map(([tokens], index) => ({
-        id: `w${index}`,
-        title: `workspace-${index}`,
-        mainDirectory: `/repo/${index}`,
-        tokens,
-      }))),
-    },
+  const workspaceState = {
+    phase: 'ready',
+    data: workspacePayload(cases.map(([tokens], index) => ({
+      id: `w${index}`,
+      title: `workspace-${index}`,
+      mainDirectory: `/repo/${index}`,
+      tokens,
+    }))),
+  };
+  const render = () => renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState,
   });
-
-  const tokenValues = workspaceTokenValues(page);
+  const page = render();
+  assert.equal(workspaceTokenValues(page).length, 5);
+  findWorkspaceExpandToggle(page).props.onClick();
+  const expandedPage = render();
+  const tokenValues = workspaceTokenValues(expandedPage);
   assert.equal(tokenValues.length, cases.length);
   cases.forEach(([tokens, display], index) => {
     assert.equal(collectText(tokenValues[index]), display, String(tokens));
     assert.equal(tokenValues[index].props.title, undefined, String(tokens));
   });
-  assert.equal(findNodes(page, 'span')
+  assert.equal(findNodes(expandedPage, 'span')
     .some((node) => node.props.className === 'bu-visually-hidden'), false);
-  assert.equal(findNodes(page, 'span')
+  assert.equal(findNodes(expandedPage, 'span')
     .some((node) => node.props.title !== undefined), false);
-  assert.ok(workspaceTotalTokenValue(page));
+  assert.ok(workspaceTotalTokenValue(expandedPage));
+});
+
+test('defaults to five workspaces and toggles all rows from the list footer', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const workspaceState = {
+    phase: 'ready',
+    data: workspacePreviewPayload(7),
+  };
+  const render = (state = workspaceState) => renderSection(
+    runtime,
+    section,
+    { phase: 'loading' },
+    { workspaceState: state },
+  );
+  const firstFive = ['alpha', 'beta', 'gamma', 'delta', 'epsilon'];
+  const all = [...firstFive, 'zeta', 'eta'];
+  const page = render();
+
+  assert.deepEqual(workspaceRowTitles(page), firstFive);
+  assert.match(collectText(workspaceTotal(page)), /^总计用量\s+280\.00K tokens$/u);
+  const results = findNodes(page, 'div')
+    .find((node) => node.props.className === 'bu-workspace-results');
+  assert.ok(results);
+  const resultChildren = results.children.filter(
+    (node) => node !== null && typeof node === 'object',
+  );
+  assert.equal(resultChildren.length, 2);
+  assert.equal(resultChildren[0].type, 'ul');
+  assert.equal(resultChildren[0].props.id, 'bu-workspace-list');
+  assert.equal(resultChildren[1].props.className, 'bu-workspace-expand');
+
+  const expand = findWorkspaceExpandToggle(page);
+  assert.ok(expand);
+  assert.equal(expand.props.type, 'button');
+  assert.equal(expand.props['aria-expanded'], false);
+  assert.equal(expand.props['aria-controls'], 'bu-workspace-list');
+  assert.equal(collectText(expand), '展开');
+  expand.props.onClick();
+
+  const expandedPage = render();
+  assert.deepEqual(workspaceRowTitles(expandedPage), all);
+  assert.match(collectText(workspaceTotal(expandedPage)), /^总计用量\s+280\.00K tokens$/u);
+  const collapse = findWorkspaceExpandToggle(expandedPage);
+  assert.ok(collapse);
+  assert.equal(collapse.props['aria-expanded'], true);
+  assert.equal(collectText(collapse), '收起');
+  collapse.props.onClick();
+
+  const collapsedPage = render();
+  assert.deepEqual(workspaceRowTitles(collapsedPage), firstFive);
+  assert.equal(collectText(findWorkspaceExpandToggle(collapsedPage)), '展开');
+
+  findWorkspaceExpandToggle(collapsedPage).props.onClick();
+  const refreshingPage = render({ ...workspaceState, refreshing: true });
+  assert.deepEqual(workspaceRowTitles(refreshingPage), all);
+  assert.equal(collectText(findWorkspaceExpandToggle(refreshingPage)), '收起');
+
+  const reopened = createPlugin().plugin;
+  const reopenedRuntime = createRuntime(reopened);
+  const reopenedSection = reopenedRuntime.find('settings.section');
+  const renderReopened = (state = workspaceState) => renderSection(
+    reopenedRuntime,
+    reopenedSection,
+    { phase: 'loading' },
+    { workspaceState: state },
+  );
+  const reopenedPage = renderReopened();
+  assert.deepEqual(workspaceRowTitles(reopenedPage), firstFive);
+  assert.equal(collectText(findWorkspaceExpandToggle(reopenedPage)), '展开');
+
+  const fivePage = renderReopened({
+    phase: 'ready',
+    data: workspacePreviewPayload(5),
+  });
+  assert.deepEqual(workspaceRowTitles(fivePage), firstFive);
+  assert.equal(findWorkspaceExpandToggle(fivePage), undefined);
+
+  reopenedRuntime.setLocale('en');
+  const englishPage = renderReopened();
+  assert.equal(collectText(findWorkspaceExpandToggle(englishPage)), 'Expand');
+  findWorkspaceExpandToggle(englishPage).props.onClick();
+  assert.equal(
+    collectText(findWorkspaceExpandToggle(renderReopened())),
+    'Collapse',
+  );
+});
+
+test('applies the active sort and display mode to the five-workspace preview', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const workspaceState = {
+    phase: 'ready',
+    data: workspacePreviewPayload(7),
+  };
+  const render = () => renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState,
+  });
+  const page = render();
+
+  selectWorkspaceSort(page, 'tokens-descending');
+  const descendingPage = render();
+  assert.deepEqual(
+    workspaceRowTitles(descendingPage),
+    ['eta', 'zeta', 'epsilon', 'delta', 'gamma'],
+  );
+  assert.match(collectText(workspaceTotal(descendingPage)), /^总计用量\s+280\.00K tokens$/u);
+  assert.equal(findWorkspaceExpandToggle(descendingPage).props['aria-expanded'], false);
+  assert.equal(collectText(findWorkspaceExpandToggle(descendingPage)), '展开');
+
+  findWorkspaceDisplayToggle(descendingPage).props.onClick();
+  const detailedPage = render();
+  assert.deepEqual(
+    workspaceTokenValues(detailedPage).map(collectText),
+    ['70,000', '60,000', '50,000', '40,000', '30,000'],
+  );
+  assert.equal(collectText(workspaceTotalTokenValue(detailedPage)), '280,000');
+  assert.equal(workspaceRows(detailedPage).length, 5);
+
+  findWorkspaceExpandToggle(detailedPage).props.onClick();
+  const expandedDetailedPage = render();
+  assert.deepEqual(
+    workspaceRowTitles(expandedDetailedPage),
+    ['eta', 'zeta', 'epsilon', 'delta', 'gamma', 'beta', 'alpha'],
+  );
+  assert.equal(workspaceTokenValues(expandedDetailedPage).length, 7);
+  assert.equal(collectText(workspaceTotalTokenValue(expandedDetailedPage)), '280,000');
 });
 
 test('shows total usage across every workspace and keeps it independent of sorting', () => {
@@ -1209,10 +1424,22 @@ test('sorts workspaces by exact tokens with stable ties and unavailable rows las
   assert.equal(selectedWorkspaceSort(page), 'default');
   assert.deepEqual(
     workspaceRowTitles(page),
+    ['alpha', 'beta', 'gamma', 'delta', 'epsilon'],
+  );
+  const expand = findWorkspaceExpandToggle(page);
+  assert.ok(expand);
+  assert.equal(collectText(expand), '展开');
+  expand.props.onClick();
+  const expandedPage = renderSection(runtime, section, { phase: 'loading' }, {
+    workspaceState: workspaceState(workspacePayload(workspaces)),
+  });
+  assert.deepEqual(
+    workspaceRowTitles(expandedPage),
     ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta'],
   );
+  assert.equal(collectText(findWorkspaceExpandToggle(expandedPage)), '收起');
 
-  selectWorkspaceSort(page, 'tokens-ascending');
+  selectWorkspaceSort(expandedPage, 'tokens-ascending');
   const ascendingPage = renderSection(runtime, section, { phase: 'loading' }, {
     workspaceState: workspaceState(workspacePayload(workspaces)),
   });
@@ -1955,6 +2182,25 @@ test('page uses host theme tokens and native control interaction states', () => 
   assert.match(css, /\.bu-status::before/u);
   assert.match(css, /\.bu-status-available::before/u);
   assert.match(css, /\.bu-status-insufficient::before/u);
+  assert.match(
+    css,
+    /\.bu-section-header \{[^}]*display: flex;[^}]*flex-wrap: wrap;[^}]*align-items: center;/u,
+  );
+  assert.match(
+    css,
+    /\.bu-section-meta \{[^}]*display: flex;[^}]*flex: 1 1 auto;[^}]*flex-wrap: wrap;/u,
+  );
+  assert.match(css, /\.bu-section-header \{[^}]*margin-bottom: 10px;/u);
+  assert.match(
+    css,
+    /\.bu-updated-at \{[^}]*white-space: nowrap;[^}]*font-variant-numeric: tabular-nums;/u,
+  );
+  assert.match(css, /\.bu-balance-status \{[^}]*margin-left: auto;/u);
+  assert.match(
+    css,
+    /\.bu-status-region:not\(:empty\):not\(:last-child\) \{[^}]*margin-bottom: 10px;/u,
+  );
+  assert.doesNotMatch(css, /\.bu-status-region[^{}]*\{[^}]*display:\s*none;/u);
   assert.match(css, /\.bu-status \{[^}]*color: var\(--dsw-alias-label-primary\);/u);
   assert.match(
     css,
@@ -1974,11 +2220,18 @@ test('page uses host theme tokens and native control interaction states', () => 
   assert.match(css, /\.bu-workspace-sort-panel\[hidden\]/u);
   assert.match(css, /\.bu-workspace-sort-option:focus-visible/u);
   assert.match(css, /\.bu-workspace-controls \{[^}]*justify-content: flex-end;/u);
+  assert.match(css, /\.bu-workspace-controls \{[^}]*margin-left: auto;/u);
   assert.match(css, /\.bu-workspace-display-toggle \{[^}]*white-space: nowrap;/u);
   assert.match(
     css,
     /\.bu-workspace-display-toggle\[aria-pressed='true'\] \{[^}]*background:/u,
   );
+  assert.match(
+    css,
+    /\.bu-workspace-results \{[^}]*display: flex;[^}]*flex-direction: column;[^}]*gap: 10px;/u,
+  );
+  assert.match(css, /\.bu-workspace-expand \{[^}]*justify-content: center;/u);
+  assert.match(css, /\.bu-workspace-expand-toggle \{[^}]*white-space: nowrap;/u);
   assert.match(
     css,
     /aria-pressed='true'\] \{[^}]*var\(--dsw-alias-interactive-bg-hover\);/u,
@@ -1987,6 +2240,7 @@ test('page uses host theme tokens and native control interaction states', () => 
     css,
     /\.bu-workspace-total \{[^}]*background: var\(--dsw-alias-settings-card-fill\);/u,
   );
+  assert.match(css, /\.bu-workspace-total \{[^}]*margin-bottom: 10px;/u);
   assert.match(css, /\.bu-workspace-total-tokens \{[^}]*font-variant-numeric: tabular-nums;/u);
   assert.match(css, /\.bu-workspace-tokens \{[^}]*display: inline-flex;/u);
 
@@ -2028,10 +2282,12 @@ test('refresh and retry expose localized accessible names and busy semantics', (
   assert.equal(refresh.props['aria-busy'], true);
   const busyStatuses = findNodes(busyPage, 'div')
     .filter((node) => node.props.role === 'status');
-  assert.equal(busyStatuses.length, 2);
+  assert.equal(busyStatuses.length, 4);
   assert.equal(busyStatuses[0].props['aria-busy'], true);
-  assert.equal(busyStatuses[1].props['aria-busy'], false);
-  assert.equal(busyStatuses[0].props.tabIndex, -1);
+  assert.equal(busyStatuses[1].props['aria-busy'], true);
+  assert.equal(busyStatuses[2].props['aria-busy'], false);
+  assert.equal(busyStatuses[3].props['aria-busy'], false);
+  assert.equal(busyStatuses[1].props.tabIndex, -1);
 
   const errorPage = renderSection(runtime, section, {
     phase: 'error',
@@ -2049,7 +2305,9 @@ test('refresh and retry expose localized accessible names and busy semantics', (
   const errorStatuses = findNodes(errorPage, 'div')
     .filter((node) => node.props.role === 'status');
   assert.equal(errorStatuses[0].props['aria-busy'], false);
-  assert.equal(errorStatuses[1].props['aria-busy'], true);
+  assert.equal(errorStatuses[1].props['aria-busy'], false);
+  assert.equal(errorStatuses[2].props['aria-busy'], true);
+  assert.equal(errorStatuses[3].props['aria-busy'], true);
 
   runtime.setLocale('en');
   const englishPage = renderSection(runtime, section, {
@@ -2129,6 +2387,10 @@ test('every visible string resolves through the registered locale dictionaries',
       },
     },
     {
+      balance: readyBalance(),
+      workspaces: { phase: 'ready', data: workspacePreviewPayload(7) },
+    },
+    {
       balance: readyBalance({ data: { isAvailable: false, balances: [] } }),
       workspaces: { phase: 'ready', data: workspacePayload([]) },
     },
@@ -2187,16 +2449,37 @@ test('every visible string resolves through the registered locale dictionaries',
     assert.equal(section.options.label(), dictionary.nav);
     used.add('nav');
     for (const scenario of scenarios) {
-      const page = section.component({
-        t,
-        useBalance: (selector) => selector(scenario.balance),
-        useWorkspaces: (selector) => selector(scenario.workspaces),
-        loadBalance: async () => {},
-        loadWorkspaces: async () => {},
-      });
-      const text = collectText(page);
+      const renderScenario = () => {
+        runtime.beginRender();
+        return section.component({
+          t,
+          useBalance: (selector) => selector(scenario.balance),
+          useWorkspaces: (selector) => selector(scenario.workspaces),
+          loadBalance: async () => {},
+          loadWorkspaces: async () => {},
+        });
+      };
+      let page = renderScenario();
+      let text = collectText(page);
       assert.equal(text.includes('MISSING:'), false, `${locale}: ${text}`);
       assert.doesNotMatch(text, /\b(?:balance|workspace)\.[a-z]/u, locale);
+      const expandButton = findWorkspaceExpandToggle(page);
+      if (expandButton !== undefined) {
+        assert.equal(collectText(expandButton), dictionary['workspace.expand']);
+        expandButton.props.onClick();
+        page = renderScenario();
+        const collapseButton = findWorkspaceExpandToggle(page);
+        assert.ok(collapseButton);
+        assert.equal(collectText(collapseButton), dictionary['workspace.collapse']);
+        text = collectText(page);
+        assert.equal(text.includes('MISSING:'), false, `${locale}: ${text}`);
+        assert.doesNotMatch(text, /\b(?:balance|workspace)\.[a-z]/u, locale);
+        collapseButton.props.onClick();
+        assert.equal(
+          collectText(findWorkspaceExpandToggle(renderScenario())),
+          dictionary['workspace.expand'],
+        );
+      }
     }
     assert.deepEqual(missing, []);
     assert.deepEqual([...used].sort(), Object.keys(dictionary).sort());
