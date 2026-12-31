@@ -152,15 +152,21 @@ function findNodes(node, type, matches = []) {
 }
 
 function renderSection(runtime, section, state, props = {}) {
-  const { workspaceState, ...rest } = props;
+  const { workspaceState, activityState, ...rest } = props;
   const effectiveWorkspaceState = workspaceState ?? { phase: 'loading' };
+  const effectiveActivityState = activityState ?? {
+    phase: 'ready',
+    data: activityPayload([]),
+  };
   runtime.beginRender();
   return section.component({
     t: runtime.locale.bind('balanceUsage'),
     useBalance: (selector) => selector(state),
     useWorkspaces: (selector) => selector(effectiveWorkspaceState),
+    useActivity: (selector) => selector(effectiveActivityState),
     loadBalance: async () => {},
     loadWorkspaces: async () => {},
+    loadActivity: async () => {},
     ...rest,
   });
 }
@@ -222,6 +228,81 @@ function workspaceTotalTokenValue(page) {
     .find((node) => node.props.className === 'bu-workspace-token-value');
 }
 
+function activityModeButton(page, value) {
+  return findNodes(page, 'button')
+    .find((node) => node.props['data-activity-mode'] === value);
+}
+
+function activityCells(page) {
+  return findNodes(page, 'button')
+    .filter((node) => node.props.className === 'bu-activity-cell');
+}
+
+function activityCell(page, date) {
+  return activityCells(page)
+    .find((node) => node.props['data-activity-date'] === date);
+}
+
+function activityWeeks(page) {
+  return findNodes(page, 'button')
+    .filter((node) => node.props.className === 'bu-activity-week-column');
+}
+
+function activityWeek(page, weekStart) {
+  return activityWeeks(page)
+    .find((node) => node.props['data-activity-week'] === weekStart);
+}
+
+function activityWeekCells(week) {
+  return findNodes(week, 'span')
+    .filter((node) => node.props.className === 'bu-activity-week-cell');
+}
+
+function activityWeekLitCount(week) {
+  return activityWeekCells(week)
+    .filter((cell) => cell.props['data-lit'] === 'true').length;
+}
+
+function activityYearStepButton(page, step) {
+  return findNodes(page, 'button')
+    .find((node) => node.props['data-activity-year-step'] === String(step));
+}
+
+function activityTooltip(page) {
+  return findNodes(page, 'div')
+    .find((node) => node.props.role === 'tooltip');
+}
+
+function testDateKey(date) {
+  return [
+    date.getUTCFullYear(),
+    String(date.getUTCMonth() + 1).padStart(2, '0'),
+    String(date.getUTCDate()).padStart(2, '0'),
+  ].join('-');
+}
+
+function firstMondayOfYear(year) {
+  let date = new Date(Date.UTC(year, 0, 1));
+  while (date.getUTCDay() !== 1) date = new Date(date.getTime() + 86_400_000);
+  return date;
+}
+
+function daysInYear(year) {
+  return ((Date.UTC(year, 11, 31) - Date.UTC(year, 0, 1)) / 86_400_000) + 1;
+}
+
+function calendarWeekCount(year) {
+  const first = new Date(Date.UTC(year, 0, 1));
+  const last = new Date(Date.UTC(year, 11, 31));
+  const start = first.getTime() - (((first.getUTCDay() + 6) % 7) * 86_400_000);
+  const end = last.getTime() + ((6 - ((last.getUTCDay() + 6) % 7)) * 86_400_000);
+  return (((end - start) / 86_400_000) + 1) / 7;
+}
+
+function weekStartOfDate(date) {
+  return new Date(date.getTime() - (((date.getUTCDay() + 6) % 7) * 86_400_000));
+}
+
 function selectWorkspaceSort(page, value) {
   const option = findWorkspaceSortOption(page, value);
   assert.ok(option, `workspace sort option ${value} must be rendered`);
@@ -247,6 +328,15 @@ function workspacePayload(workspaces) {
     status: 'ok',
     updatedAt: '2026-12-30T02:30:00.000Z',
     workspaces,
+  };
+}
+
+function activityPayload(days) {
+  return {
+    status: 'ok',
+    timeZone: 'Asia/Singapore',
+    days,
+    updatedAt: '2026-12-30T02:30:00.000Z',
   };
 }
 
@@ -292,6 +382,9 @@ test('client registers one settings section and its matching icon', () => {
   assert.equal(typeof injected.loadWorkspaces, 'function');
   assert.equal(typeof injected.hooks.workspaces.getSnapshot, 'function');
   assert.equal(typeof injected.hooks.workspaces.subscribe, 'function');
+  assert.equal(typeof injected.loadActivity, 'function');
+  assert.equal(typeof injected.hooks.activity.getSnapshot, 'function');
+  assert.equal(typeof injected.hooks.activity.subscribe, 'function');
 });
 
 test('section label and page copy follow the active locale', () => {
@@ -387,7 +480,7 @@ test('places balance metadata and workspace update time in section title rows', 
     },
   });
 
-  const [balanceSection, workspaceSection] = findNodes(page, 'section');
+  const [balanceSection, , workspaceSection] = findNodes(page, 'section');
   const balanceHeader = balanceSection.children[0];
   assert.equal(balanceHeader.props.className, 'bu-section-header');
   assert.equal(collectText(balanceHeader.children[0]), 'API 余额');
@@ -542,22 +635,29 @@ test('page mounts with parallel loads and disables refresh while busy', () => {
   const section = runtime.find('settings.section');
   const balanceSignals = [];
   const workspaceSignals = [];
+  const activitySignals = [];
   const page = renderSection(runtime, section, { phase: 'loading' }, {
     workspaceState: { phase: 'loading' },
+    activityState: { phase: 'loading' },
     loadBalance: async (signal) => {
       balanceSignals.push(signal);
     },
     loadWorkspaces: async (signal) => {
       workspaceSignals.push(signal);
     },
+    loadActivity: async (signal) => {
+      activitySignals.push(signal);
+    },
   });
 
-  assert.equal(effects.length, 2);
+  assert.equal(effects.length, 4);
   const cleanup = effects[0]();
   assert.equal(balanceSignals.length, 1);
   assert.equal(workspaceSignals.length, 1);
+  assert.equal(activitySignals.length, 1);
   assert.ok(balanceSignals[0] instanceof AbortSignal);
   assert.equal(balanceSignals[0], workspaceSignals[0]);
+  assert.equal(balanceSignals[0], activitySignals[0]);
   assert.equal(balanceSignals[0].aborted, false);
   cleanup();
   assert.equal(balanceSignals[0].aborted, true);
@@ -569,12 +669,13 @@ test('page mounts with parallel loads and disables refresh while busy', () => {
   assert.equal(refresh.props['aria-disabled'], true);
 });
 
-test('refresh reloads balance and workspaces together', () => {
+test('refresh reloads balance, workspaces, and activity together', () => {
   const { plugin } = createPlugin();
   const runtime = createRuntime(plugin);
   const section = runtime.find('settings.section');
   const balanceSignals = [];
   const workspaceSignals = [];
+  const activitySignals = [];
   const page = renderSection(runtime, section, {
     phase: 'ready',
     data: balancePayload('CNY', '23.41', '3.00', '20.41'),
@@ -589,6 +690,9 @@ test('refresh reloads balance and workspaces together', () => {
     loadWorkspaces: async (signal) => {
       workspaceSignals.push(signal);
     },
+    loadActivity: async (signal) => {
+      activitySignals.push(signal);
+    },
   });
 
   const refresh = findNodes(page, 'button')
@@ -598,6 +702,7 @@ test('refresh reloads balance and workspaces together', () => {
   refresh.props.onClick();
   assert.equal(balanceSignals.length, 1);
   assert.equal(workspaceSignals.length, 1);
+  assert.equal(activitySignals.length, 1);
 });
 
 test('refresh is ignored while a load is already running', () => {
@@ -606,6 +711,7 @@ test('refresh is ignored while a load is already running', () => {
   const section = runtime.find('settings.section');
   let balanceLoads = 0;
   let workspaceLoads = 0;
+  let activityLoads = 0;
   const page = renderSection(runtime, section, {
     phase: 'ready',
     data: balancePayload('CNY', '23.41', '3.00', '20.41'),
@@ -621,6 +727,9 @@ test('refresh is ignored while a load is already running', () => {
     loadWorkspaces: async () => {
       workspaceLoads += 1;
     },
+    loadActivity: async () => {
+      activityLoads += 1;
+    },
   });
 
   const refresh = findNodes(page, 'button')
@@ -630,6 +739,7 @@ test('refresh is ignored while a load is already running', () => {
   refresh.props.onClick();
   assert.equal(balanceLoads, 0);
   assert.equal(workspaceLoads, 0);
+  assert.equal(activityLoads, 0);
 });
 
 test('keeps the last snapshot visible with refreshing and stale notices', () => {
@@ -1647,6 +1757,702 @@ test('shows workspace sorting only when a non-empty snapshot is available', () =
   assert.ok(findWorkspaceSort(stalePage));
 });
 
+test('renders daily, weekly, and cumulative activity for a selected year', () => {
+  const { plugin } = createPlugin('zh-CN');
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const currentYear = new Date().getFullYear();
+  const previousYear = currentYear - 1;
+  const monday = firstMondayOfYear(previousYear);
+  const tuesday = new Date(monday.getTime() + 86_400_000);
+  const nextMonday = new Date(monday.getTime() + (7 * 86_400_000));
+  const mondayKey = testDateKey(monday);
+  const tuesdayKey = testDateKey(tuesday);
+  const nextMondayKey = testDateKey(nextMonday);
+  const activityState = {
+    phase: 'ready',
+    data: activityPayload([
+      { date: mondayKey, tokens: 100 },
+      { date: tuesdayKey, tokens: 50 },
+      { date: nextMondayKey, tokens: 400 },
+    ]),
+  };
+  const render = () => renderSection(runtime, section, { phase: 'loading' }, {
+    activityState,
+  });
+
+  let page = render();
+  const previousButton = activityYearStepButton(page, -1);
+  assert.ok(previousButton);
+  assert.equal(previousButton.props.disabled, false);
+  previousButton.props.onClick();
+  page = render();
+
+  const selectedYear = findNodes(page, 'span')
+    .find((node) => node.props.className === 'bu-activity-year');
+  assert.equal(collectText(selectedYear), `${previousYear}年`);
+  assert.equal(activityYearStepButton(page, -1).props.disabled, true);
+  assert.equal(activityYearStepButton(page, 1).props.disabled, false);
+  assert.equal(activityCells(page).length, daysInYear(previousYear));
+
+  let cell = activityCell(page, mondayKey);
+  assert.ok(cell);
+  assert.match(cell.props['aria-label'], /100 tokens/u);
+  cell.props.onMouseEnter();
+  page = render();
+  let tooltip = activityTooltip(page);
+  assert.ok(tooltip);
+  assert.match(collectText(tooltip), /100 tokens/u);
+
+  activityModeButton(page, 'weekly').props.onClick();
+  page = render();
+  assert.equal(activityModeButton(page, 'weekly').props['aria-pressed'], true);
+  assert.equal(activityCells(page).length, 0);
+  let week = activityWeek(page, mondayKey);
+  assert.ok(week);
+  assert.equal(activityWeekCells(week).length, 7);
+  assert.equal(activityWeekLitCount(week), 3);
+  assert.equal(activityWeekLitCount(activityWeek(page, nextMondayKey)), 7);
+  assert.match(week.props['aria-label'], /一周/u);
+  week.props.onMouseEnter();
+  page = render();
+  tooltip = activityTooltip(page);
+  assert.ok(tooltip);
+  assert.match(collectText(tooltip), /150 tokens/u);
+
+  activityModeButton(page, 'cumulative').props.onClick();
+  page = render();
+  assert.equal(activityModeButton(page, 'cumulative').props['aria-pressed'], true);
+  assert.equal(activityCells(page).length, 0);
+  week = activityWeek(page, mondayKey);
+  assert.ok(week);
+  assert.equal(activityWeekCells(week).length, 7);
+  assert.equal(activityWeekLitCount(week), 2);
+  week.props.onMouseEnter();
+  page = render();
+  tooltip = activityTooltip(page);
+  assert.match(collectText(tooltip), /截至/u);
+  assert.match(collectText(tooltip), /150 tokens/u);
+  assert.match(collectText(tooltip), /累计总量/u);
+  activityWeek(page, nextMondayKey).props.onMouseEnter();
+  page = render();
+  tooltip = activityTooltip(page);
+  assert.match(collectText(tooltip), /550 tokens/u);
+  assert.match(activityWeek(page, nextMondayKey).props['aria-label'], /550 tokens/u);
+  assert.match(activityWeek(page, nextMondayKey).props['aria-label'], /截至/u);
+});
+
+test('activity heatmap keeps one tab stop and moves focus with arrow keys', () => {
+  const { plugin } = createPlugin('zh-CN');
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const currentYear = new Date().getFullYear();
+  const previousYear = currentYear - 1;
+  const startKey = `${previousYear}-01-01`;
+  const targetKey = `${previousYear}-01-08`;
+  const activityState = {
+    phase: 'ready',
+    data: activityPayload([{ date: startKey, tokens: 10 }]),
+  };
+  const render = () => renderSection(runtime, section, { phase: 'loading' }, {
+    activityState,
+  });
+
+  let page = render();
+  activityYearStepButton(page, -1).props.onClick();
+  page = render();
+  assert.equal(activityCells(page).filter((cell) => cell.props.tabIndex === 0).length, 1);
+  assert.equal(activityCell(page, startKey).props.tabIndex, 0);
+  assert.equal(
+    findNodes(page, 'span')
+      .filter((node) => node.props.className === 'bu-activity-month').length,
+    12,
+  );
+
+  let prevented = false;
+  activityCell(page, startKey).props.onKeyDown({
+    key: 'ArrowRight',
+    preventDefault() {
+      prevented = true;
+    },
+  });
+  page = render();
+  assert.equal(prevented, true);
+  assert.equal(activityCell(page, startKey).props.tabIndex, -1);
+  assert.equal(activityCell(page, targetKey).props.tabIndex, 0);
+  assert.ok(activityTooltip(page));
+
+  activityCell(page, targetKey).props.onKeyDown({
+    key: 'Escape',
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  page = render();
+  assert.equal(activityTooltip(page), undefined);
+  assert.equal(activityCell(page, targetKey).props.tabIndex, 0);
+});
+
+test('activity tooltip follows focus after hover and reopens from a cell activation', () => {
+  const { plugin } = createPlugin('zh-CN');
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const currentYear = new Date().getFullYear();
+  const previousYear = currentYear - 1;
+  const monday = firstMondayOfYear(previousYear);
+  const nextMonday = new Date(monday.getTime() + (7 * 86_400_000));
+  const mondayKey = testDateKey(monday);
+  const nextMondayKey = testDateKey(nextMonday);
+  const activityState = {
+    phase: 'ready',
+    data: activityPayload([
+      { date: mondayKey, tokens: 100 },
+      { date: nextMondayKey, tokens: 400 },
+    ]),
+  };
+  const render = () => renderSection(runtime, section, { phase: 'loading' }, {
+    activityState,
+  });
+
+  let page = render();
+  activityYearStepButton(page, -1).props.onClick();
+  page = render();
+  activityCell(page, mondayKey).props.onFocus();
+  page = render();
+  assert.match(collectText(activityTooltip(page)), /100 tokens/u);
+
+  activityCell(page, nextMondayKey).props.onMouseEnter();
+  page = render();
+  assert.match(collectText(activityTooltip(page)), /400 tokens/u);
+  activityCell(page, nextMondayKey).props.onMouseLeave();
+  page = render();
+  assert.match(collectText(activityTooltip(page)), /100 tokens/u);
+
+  let stopped = false;
+  activityCell(page, mondayKey).props.onKeyDown({
+    key: 'Escape',
+    preventDefault() {},
+    stopPropagation() {
+      stopped = true;
+    },
+  });
+  page = render();
+  assert.equal(stopped, true);
+  assert.equal(activityTooltip(page), undefined);
+  let secondPrevented = false;
+  activityCell(page, mondayKey).props.onKeyDown({
+    key: 'Escape',
+    preventDefault() {
+      secondPrevented = true;
+    },
+    stopPropagation() {},
+  });
+  assert.equal(secondPrevented, false);
+
+  activityCell(page, mondayKey).props.onClick();
+  page = render();
+  assert.ok(activityTooltip(page));
+});
+
+test('weekly and cumulative activity include days outside the selected year', () => {
+  const { plugin } = createPlugin('zh-CN');
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const currentYear = new Date().getFullYear();
+  let selectedYear = currentYear - 2;
+  while (new Date(Date.UTC(selectedYear, 0, 1)).getUTCDay() === 1) {
+    selectedYear -= 1;
+  }
+  const jan1 = new Date(Date.UTC(selectedYear, 0, 1));
+  const weekStart = new Date(jan1.getTime()
+    - (((jan1.getUTCDay() + 6) % 7) * 86_400_000));
+  const weekStartKey = testDateKey(weekStart);
+  const jan1Key = testDateKey(jan1);
+  const priorKey = `${selectedYear - 2}-06-01`;
+  const activityState = {
+    phase: 'ready',
+    data: activityPayload([
+      { date: priorKey, tokens: 30 },
+      { date: weekStartKey, tokens: 20 },
+      { date: jan1Key, tokens: 100 },
+    ]),
+  };
+  const render = () => renderSection(runtime, section, { phase: 'loading' }, {
+    activityState,
+  });
+
+  let page = render();
+  while (activityYearStepButton(page, -1).props.disabled === false) {
+    activityYearStepButton(page, -1).props.onClick();
+    page = render();
+    const selected = collectText(findNodes(page, 'span')
+      .find((node) => node.props.className === 'bu-activity-year'));
+    if (selected === `${selectedYear}年`) break;
+  }
+  assert.equal(
+    collectText(findNodes(page, 'span')
+      .find((node) => node.props.className === 'bu-activity-year')),
+    `${selectedYear}年`,
+  );
+
+  activityModeButton(page, 'weekly').props.onClick();
+  page = render();
+  const firstWeek = activityWeek(page, weekStartKey);
+  assert.ok(firstWeek);
+  assert.equal(activityWeekLitCount(firstWeek), 7);
+  firstWeek.props.onMouseEnter();
+  page = render();
+  assert.match(collectText(activityTooltip(page)), /120 tokens/u);
+
+  activityModeButton(page, 'cumulative').props.onClick();
+  page = render();
+  const cumulativeFirstWeek = activityWeek(page, weekStartKey);
+  assert.ok(cumulativeFirstWeek);
+  cumulativeFirstWeek.props.onMouseEnter();
+  page = render();
+  assert.match(collectText(activityTooltip(page)), /150 tokens/u);
+});
+
+test('weekly view lights 0-7 cells per week by the selected year maximum', () => {
+  const { plugin } = createPlugin('zh-CN');
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const previousYear = new Date().getFullYear() - 1;
+  const firstMonday = firstMondayOfYear(previousYear);
+  const values = [700, 350, 349, 200, 100, 50, 49, 0];
+  const weekDates = values.map(
+    (_, index) => new Date(firstMonday.getTime() + (index * 7 * 86_400_000)),
+  );
+  const days = [{ date: `${previousYear - 1}-01-15`, tokens: 5000 }];
+  values.forEach((tokens, index) => {
+    if (tokens > 0) days.push({ date: testDateKey(weekDates[index]), tokens });
+  });
+  const activityState = { phase: 'ready', data: activityPayload(days) };
+  const render = () => renderSection(runtime, section, { phase: 'loading' }, {
+    activityState,
+  });
+
+  let page = render();
+  activityYearStepButton(page, -1).props.onClick();
+  page = render();
+  activityModeButton(page, 'weekly').props.onClick();
+  page = render();
+  assert.equal(activityCells(page).length, 0);
+  assert.equal(activityWeeks(page).length, calendarWeekCount(previousYear));
+  const litCounts = [7, 4, 4, 2, 1, 1, 1, 0];
+  weekDates.forEach((date, index) => {
+    const week = activityWeek(page, testDateKey(date));
+    assert.ok(week);
+    assert.equal(activityWeekCells(week).length, 7);
+    assert.equal(activityWeekLitCount(week), litCounts[index]);
+  });
+
+  const partialWeek = activityWeek(page, testDateKey(weekDates[1]));
+  assert.deepEqual(
+    activityWeekCells(partialWeek).map((cell) => cell.props['data-lit']),
+    ['false', 'false', 'false', 'true', 'true', 'true', 'true'],
+  );
+  partialWeek.props.onMouseEnter();
+  page = render();
+  const tooltip = activityTooltip(page);
+  assert.match(collectText(tooltip), /350 tokens/u);
+});
+
+test('weekly view moves keyboard focus by week', () => {
+  const { plugin } = createPlugin('zh-CN');
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const previousYear = new Date().getFullYear() - 1;
+  const jan1 = new Date(Date.UTC(previousYear, 0, 1));
+  const firstWeekKey = testDateKey(weekStartOfDate(jan1));
+  const nextWeekKey = testDateKey(new Date(weekStartOfDate(jan1).getTime() + (7 * 86_400_000)));
+  const lastWeekKey = testDateKey(weekStartOfDate(new Date(Date.UTC(previousYear, 11, 31))));
+  const activityState = {
+    phase: 'ready',
+    data: activityPayload([{ date: testDateKey(jan1), tokens: 10 }]),
+  };
+  const render = () => renderSection(runtime, section, { phase: 'loading' }, {
+    activityState,
+  });
+
+  let page = render();
+  activityYearStepButton(page, -1).props.onClick();
+  page = render();
+  activityModeButton(page, 'weekly').props.onClick();
+  page = render();
+  assert.equal(activityWeek(page, firstWeekKey).props.tabIndex, 0);
+
+  let prevented = false;
+  activityWeek(page, firstWeekKey).props.onKeyDown({
+    key: 'ArrowRight',
+    preventDefault() {
+      prevented = true;
+    },
+  });
+  page = render();
+  assert.equal(prevented, true);
+  assert.equal(activityWeek(page, nextWeekKey).props.tabIndex, 0);
+  assert.ok(activityTooltip(page));
+
+  activityWeek(page, nextWeekKey).props.onKeyDown({
+    key: 'End',
+    preventDefault() {},
+  });
+  page = render();
+  assert.equal(activityWeek(page, lastWeekKey).props.tabIndex, 0);
+
+  activityWeek(page, lastWeekKey).props.onKeyDown({
+    key: 'Home',
+    preventDefault() {},
+  });
+  page = render();
+  assert.equal(activityWeek(page, firstWeekKey).props.tabIndex, 0);
+
+  activityModeButton(page, 'cumulative').props.onClick();
+  page = render();
+  assert.equal(activityModeButton(page, 'cumulative').props['aria-pressed'], true);
+  assert.equal(activityWeek(page, firstWeekKey).props.tabIndex, 0);
+  activityWeek(page, firstWeekKey).props.onKeyDown({
+    key: 'ArrowRight',
+    preventDefault() {},
+  });
+  page = render();
+  assert.equal(activityWeek(page, nextWeekKey).props.tabIndex, 0);
+});
+
+test('cumulative view uses seven-cell week bars and the latest week is full', () => {
+  const { plugin } = createPlugin('zh-CN');
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const previousYear = new Date().getFullYear() - 1;
+  const firstMonday = firstMondayOfYear(previousYear);
+  const firstWeekKey = testDateKey(firstMonday);
+  const secondWeekKey = testDateKey(new Date(firstMonday.getTime() + (14 * 86_400_000)));
+  const weekAfterData = testDateKey(new Date(firstMonday.getTime() + (21 * 86_400_000)));
+  const lastWeekKey = testDateKey(
+    weekStartOfDate(new Date(Date.UTC(previousYear, 11, 31))),
+  );
+  const activityState = {
+    phase: 'ready',
+    data: activityPayload([
+      { date: firstWeekKey, tokens: 300 },
+      { date: secondWeekKey, tokens: 400 },
+    ]),
+  };
+  const render = () => renderSection(runtime, section, { phase: 'loading' }, {
+    activityState,
+  });
+
+  let page = render();
+  activityYearStepButton(page, -1).props.onClick();
+  page = render();
+  activityModeButton(page, 'cumulative').props.onClick();
+  page = render();
+  assert.equal(activityCells(page).length, 0);
+  assert.equal(activityWeeks(page).length, calendarWeekCount(previousYear));
+  assert.ok(activityWeeks(page).every((week) => activityWeekCells(week).length === 7));
+  assert.equal(activityWeekLitCount(activityWeek(page, firstWeekKey)), 3);
+  assert.equal(activityWeekLitCount(activityWeek(page, weekAfterData)), 7);
+  const latestWeek = activityWeek(page, lastWeekKey);
+  assert.ok(latestWeek);
+  assert.equal(activityWeekLitCount(latestWeek), 7);
+  assert.match(latestWeek.props['aria-label'], /累计总量/u);
+  assert.match(latestWeek.props['aria-label'], /700 tokens/u);
+
+  activityWeek(page, firstWeekKey).props.onMouseEnter();
+  page = render();
+  let tooltip = activityTooltip(page);
+  assert.match(collectText(tooltip), /截至/u);
+  assert.match(collectText(tooltip), /累计总量/u);
+  assert.match(collectText(tooltip), /300 tokens/u);
+  activityWeek(page, lastWeekKey).props.onMouseEnter();
+  page = render();
+  tooltip = activityTooltip(page);
+  assert.match(collectText(tooltip), /700 tokens/u);
+});
+
+test('current-year activity renders future days as non-interactive placeholders', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const now = new Date();
+  const year = now.getFullYear();
+  const todayKey = [
+    year,
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+  ].join('-');
+  const elapsedDays = ((Date.UTC(year, now.getMonth(), now.getDate())
+    - Date.UTC(year, 0, 1)) / 86_400_000) + 1;
+  const activityState = {
+    phase: 'ready',
+    data: activityPayload([{ date: todayKey, tokens: 7 }]),
+  };
+  const render = () => renderSection(runtime, section, { phase: 'loading' }, {
+    activityState,
+  });
+  let page = render();
+
+  assert.equal(activityCells(page).length, elapsedDays);
+  assert.equal(activityCell(page, todayKey).props.tabIndex, 0);
+  const futureCells = findNodes(page, 'span')
+    .filter((node) => node.props.className === 'bu-activity-cell bu-activity-cell-future');
+  assert.equal(futureCells.length, daysInYear(year) - elapsedDays);
+  assert.ok(activityCells(page).every((cell) => cell.props['data-activity-date'] <= todayKey));
+
+  if (elapsedDays > 1) {
+    activityCell(page, `${year}-01-01`).props.onFocus();
+    page = render();
+    assert.equal(activityCell(page, `${year}-01-01`).props.tabIndex, 0);
+  }
+  let prevented = false;
+  activityCell(page, `${year}-01-01`).props.onKeyDown({
+    key: 'End',
+    preventDefault() {
+      prevented = true;
+    },
+  });
+  page = render();
+  assert.equal(prevented, true);
+  assert.equal(activityCell(page, todayKey).props.tabIndex, 0);
+
+  let boundaryPrevented = false;
+  activityCell(page, todayKey).props.onKeyDown({
+    key: 'ArrowRight',
+    preventDefault() {
+      boundaryPrevented = true;
+    },
+  });
+  assert.equal(boundaryPrevented, true);
+});
+
+test('activity colors use 15, 40, and 75 percent boundaries', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const previousYear = new Date().getFullYear() - 1;
+  const dates = [1, 2, 3, 4, 5, 6, 7, 8]
+    .map((day) => `${previousYear}-01-0${day}`);
+  const activityState = {
+    phase: 'ready',
+    data: activityPayload([
+      { date: dates[0], tokens: 149 },
+      { date: dates[1], tokens: 150 },
+      { date: dates[2], tokens: 399 },
+      { date: dates[3], tokens: 400 },
+      { date: dates[4], tokens: 749 },
+      { date: dates[5], tokens: 750 },
+      { date: dates[6], tokens: 1000 },
+    ]),
+  };
+  const render = () => renderSection(runtime, section, { phase: 'loading' }, {
+    activityState,
+  });
+
+  let page = render();
+  activityYearStepButton(page, -1).props.onClick();
+  page = render();
+
+  assert.deepEqual(
+    dates.map((date) => activityCell(page, date).props['data-level']),
+    ['1', '2', '2', '3', '3', '4', '4', '0'],
+  );
+});
+
+test('activity chart scrolls to the latest part of the calendar after data loads', () => {
+  const { plugin, effects } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const now = new Date();
+  const todayKey = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+  ].join('-');
+  const page = renderSection(runtime, section, { phase: 'loading' }, {
+    activityState: {
+      phase: 'ready',
+      data: activityPayload([{ date: todayKey, tokens: 7 }]),
+    },
+  });
+  const scroll = findNodes(page, 'div')
+    .find((node) => node.props.className === 'bu-activity-scroll');
+  assert.ok(scroll);
+  const node = {
+    scrollWidth: 1000,
+    clientWidth: 420,
+    scrollLeft: 0,
+  };
+  scroll.props.ref.current = node;
+  for (const effect of effects) effect();
+  assert.equal(node.scrollLeft, 580);
+});
+
+test('activity section presents loading, empty, stale, and error states explicitly', () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const now = new Date();
+  const data = activityPayload([{
+    date: `${now.getFullYear()}-01-01`,
+    tokens: 12,
+  }]);
+  const render = (activityState) => renderSection(runtime, section, { phase: 'loading' }, {
+    activityState,
+  });
+
+  const loading = render({ phase: 'loading' });
+  assert.match(collectText(loading), /正在读取 Token 活动/u);
+  assert.equal(activityCells(loading).length, 0);
+
+  const empty = render({ phase: 'ready', data: activityPayload([]) });
+  assert.match(collectText(empty), /暂无 Token 活动/u);
+  assert.equal(activityModeButton(empty, 'daily'), undefined);
+  assert.equal(activityCells(empty).length, 0);
+
+  const refreshing = render({ phase: 'ready', data, refreshing: true });
+  assert.match(collectText(refreshing), /正在刷新 Token 活动/u);
+  assert.ok(activityCells(refreshing).length > 0);
+
+  const stale = render({ phase: 'ready', data, reason: 'network-error' });
+  assert.match(collectText(stale), /当前显示最近一次成功读取的 Token 活动/u);
+  assert.match(collectText(stale), /暂时无法读取 Token 活动/u);
+  assert.ok(activityCells(stale).length > 0);
+
+  const failed = render({ phase: 'error', reason: 'server-error' });
+  const failedText = collectText(failed);
+  assert.match(failedText, /暂时无法读取 Token 活动/u);
+  assert.match(failedText, /DSH 会话用量数据暂不可用/u);
+  assert.equal(activityCells(failed).length, 0);
+  assert.equal(activityModeButton(failed, 'daily'), undefined);
+});
+
+test('activity store sends the browser time zone and validates sorted day snapshots', async () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const injected = section.options.inject();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  let mode = 'invalid';
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    if (mode === 'invalid') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: 'ok',
+          timeZone: 'UTC',
+          updatedAt: '2026-12-30T02:30:00.000Z',
+          days: [
+            { date: '2026-01-02', tokens: 2 },
+            { date: '2026-01-01', tokens: 1 },
+          ],
+        }),
+      };
+    }
+    if (mode === 'failure') {
+      return {
+        ok: false,
+        status: 500,
+        async json() {
+          throw new Error('not json');
+        },
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => activityPayload([{ date: '2026-01-01', tokens: 42 }]),
+    };
+  };
+
+  try {
+    await injected.loadActivity();
+    const invalid = injected.hooks.activity.getSnapshot();
+    assert.equal(invalid.phase, 'error');
+    assert.equal(invalid.reason, 'invalid-response');
+    const url = new URL(calls[0].url, 'http://localhost');
+    assert.equal(url.pathname, '/api/dsh-balance-usage/activity');
+    assert.equal(
+      url.searchParams.get('tz'),
+      Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    );
+    assert.equal(calls[0].init.credentials, 'same-origin');
+    assert.equal(calls[0].init.cache, 'no-store');
+    assert.equal(calls[0].init.headers.accept, 'application/json');
+    assert.deepEqual(Object.keys(calls[0].init.headers), ['accept']);
+
+    mode = 'success';
+    await injected.loadActivity();
+    const state = injected.hooks.activity.getSnapshot();
+    assert.equal(state.phase, 'ready');
+    assert.equal(state.data.days[0].tokens, 42);
+
+    mode = 'failure';
+    await injected.loadActivity();
+    const failed = injected.hooks.activity.getSnapshot();
+    assert.equal(failed.phase, 'ready');
+    assert.equal(failed.reason, 'server-error');
+    assert.equal(failed.data.days[0].tokens, 42);
+    assert.equal(failed.refreshing, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('activity store failures stay isolated from balance and workspaces', async () => {
+  const { plugin } = createPlugin();
+  const runtime = createRuntime(plugin);
+  const section = runtime.find('settings.section');
+  const injected = section.options.inject();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const { pathname } = new URL(url, 'http://localhost');
+    if (pathname.endsWith('/balance')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => balancePayload('CNY', '23.41', '3.00', '20.41'),
+      };
+    }
+    if (pathname.endsWith('/workspaces')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => workspacePayload([{
+          id: 'w1',
+          title: 'alpha',
+          mainDirectory: '/repo/alpha',
+          tokens: 42,
+        }]),
+      };
+    }
+    return {
+      ok: false,
+      status: 500,
+      async json() {
+        throw new Error('activity down');
+      },
+    };
+  };
+
+  try {
+    await Promise.all([
+      injected.loadBalance(),
+      injected.loadWorkspaces(),
+      injected.loadActivity(),
+    ]);
+    assert.equal(injected.hooks.balance.getSnapshot().phase, 'ready');
+    assert.equal(injected.hooks.workspaces.getSnapshot().data.workspaces[0].tokens, 42);
+    const activity = injected.hooks.activity.getSnapshot();
+    assert.equal(activity.phase, 'error');
+    assert.equal(activity.reason, 'server-error');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('store coalesces concurrent balance loads and rereads after completion', async () => {
   const { plugin } = createPlugin();
   const runtime = createRuntime(plugin);
@@ -2165,6 +2971,7 @@ test('page uses host theme tokens and native control interaction states', () => 
     '--dsw-alias-interactive-bg-hover',
     '--dsw-alias-interactive-bg-active',
     '--dsw-alias-bg-overlay',
+    '--dsw-alias-bg-layer-1',
     '--dsw-radius-sm',
     '--dsw-radius-xl',
     '--dsw-focus-ring-width',
@@ -2243,6 +3050,26 @@ test('page uses host theme tokens and native control interaction states', () => 
   assert.match(css, /\.bu-workspace-total \{[^}]*margin-bottom: 10px;/u);
   assert.match(css, /\.bu-workspace-total-tokens \{[^}]*font-variant-numeric: tabular-nums;/u);
   assert.match(css, /\.bu-workspace-tokens \{[^}]*display: inline-flex;/u);
+  assert.match(
+    css,
+    /\.bu-activity-tooltip \{[^}]*position: absolute;[^}]*background: var\(--dsw-alias-bg-overlay\);/u,
+  );
+  assert.match(css, /\.bu-activity-scroll \{[^}]*overflow-x: auto;/u);
+  assert.match(css, /\.bu-activity-mode\[aria-pressed='true'\]/u);
+  assert.match(css, /\.bu-activity-cell\[data-level='4'\]/u);
+  assert.match(css, /\.bu-activity-cell:focus-visible/u);
+  assert.match(css, /\.bu-activity-cell-future/u);
+  assert.match(css, /\.bu-activity-cell\[data-level='0'\]/u);
+  assert.match(css, /\.bu-activity-help \{[^}]*clip: rect\(0 0 0 0\);/u);
+  assert.match(css, /\.bu-activity-tooltip \{[^}]*width: max-content;[^}]*white-space: normal;/u);
+  assert.match(css, /@media \(pointer: coarse\)/u);
+  assert.match(css, /\.bu-activity-week-grid \{[^}]*grid-auto-flow: column;/u);
+  assert.match(
+    css,
+    /\.bu-activity-week-cell\[data-lit='true'\] \{[^}]*background: var\(--dsw-alias-state-business-primary\);/u,
+  );
+  assert.match(css, /\.bu-activity-week-column:focus-visible/u);
+  assert.match(css, /\.bu-activity-week-legend \{[^}]*text-align: right;/u);
 
   const refresh = findNodes(page, 'button')
     .find((node) => collectText(node) === '刷新');
@@ -2254,10 +3081,10 @@ test('page uses host theme tokens and native control interaction states', () => 
   assert.equal(refresh.props.tabIndex, undefined);
 
   const sections = findNodes(page, 'section');
-  assert.equal(sections.length, 2);
+  assert.equal(sections.length, 3);
   assert.deepEqual(
     sections.map((node) => node.props['aria-label']),
-    ['API 余额', '工作区用量'],
+    ['API 余额', 'Token 活动', '工作区用量'],
   );
 });
 
@@ -2282,11 +3109,13 @@ test('refresh and retry expose localized accessible names and busy semantics', (
   assert.equal(refresh.props['aria-busy'], true);
   const busyStatuses = findNodes(busyPage, 'div')
     .filter((node) => node.props.role === 'status');
-  assert.equal(busyStatuses.length, 4);
+  assert.equal(busyStatuses.length, 6);
   assert.equal(busyStatuses[0].props['aria-busy'], true);
   assert.equal(busyStatuses[1].props['aria-busy'], true);
   assert.equal(busyStatuses[2].props['aria-busy'], false);
   assert.equal(busyStatuses[3].props['aria-busy'], false);
+  assert.equal(busyStatuses[4].props['aria-busy'], false);
+  assert.equal(busyStatuses[5].props['aria-busy'], false);
   assert.equal(busyStatuses[1].props.tabIndex, -1);
 
   const errorPage = renderSection(runtime, section, {
@@ -2306,8 +3135,10 @@ test('refresh and retry expose localized accessible names and busy semantics', (
     .filter((node) => node.props.role === 'status');
   assert.equal(errorStatuses[0].props['aria-busy'], false);
   assert.equal(errorStatuses[1].props['aria-busy'], false);
-  assert.equal(errorStatuses[2].props['aria-busy'], true);
-  assert.equal(errorStatuses[3].props['aria-busy'], true);
+  assert.equal(errorStatuses[2].props['aria-busy'], false);
+  assert.equal(errorStatuses[3].props['aria-busy'], false);
+  assert.equal(errorStatuses[4].props['aria-busy'], true);
+  assert.equal(errorStatuses[5].props['aria-busy'], true);
 
   runtime.setLocale('en');
   const englishPage = renderSection(runtime, section, {
@@ -2361,10 +3192,12 @@ test('every visible string resolves through the registered locale dictionaries',
     },
     ...state,
   });
+  const currentYear = new Date().getFullYear();
   const scenarios = [
     {
       balance: { phase: 'loading' },
       workspaces: { phase: 'loading' },
+      activity: { phase: 'loading' },
     },
     {
       balance: readyBalance(),
@@ -2426,6 +3259,19 @@ test('every visible string resolves through the registered locale dictionaries',
       workspaces: { phase: 'loading' },
     });
   }
+  scenarios.push({
+    balance: readyBalance(),
+    workspaces: { phase: 'ready', data: workspacePayload([]) },
+    activity: {
+      phase: 'ready',
+      data: activityPayload([
+        { date: `${currentYear}-01-01`, tokens: 100 },
+        { date: `${currentYear}-01-02`, tokens: 50 },
+      ]),
+      refreshing: true,
+      reason: 'network-error',
+    },
+  });
 
   for (const locale of ['zh', 'en']) {
     runtime.setLocale(locale);
@@ -2449,20 +3295,26 @@ test('every visible string resolves through the registered locale dictionaries',
     assert.equal(section.options.label(), dictionary.nav);
     used.add('nav');
     for (const scenario of scenarios) {
+      const activity = scenario.activity ?? {
+        phase: 'ready',
+        data: activityPayload([]),
+      };
       const renderScenario = () => {
         runtime.beginRender();
         return section.component({
           t,
           useBalance: (selector) => selector(scenario.balance),
           useWorkspaces: (selector) => selector(scenario.workspaces),
+          useActivity: (selector) => selector(activity),
           loadBalance: async () => {},
           loadWorkspaces: async () => {},
+          loadActivity: async () => {},
         });
       };
       let page = renderScenario();
       let text = collectText(page);
       assert.equal(text.includes('MISSING:'), false, `${locale}: ${text}`);
-      assert.doesNotMatch(text, /\b(?:balance|workspace)\.[a-z]/u, locale);
+      assert.doesNotMatch(text, /\b(?:balance|workspace|activity)\.[a-z]/u, locale);
       const expandButton = findWorkspaceExpandToggle(page);
       if (expandButton !== undefined) {
         assert.equal(collectText(expandButton), dictionary['workspace.expand']);
@@ -2473,12 +3325,47 @@ test('every visible string resolves through the registered locale dictionaries',
         assert.equal(collectText(collapseButton), dictionary['workspace.collapse']);
         text = collectText(page);
         assert.equal(text.includes('MISSING:'), false, `${locale}: ${text}`);
-        assert.doesNotMatch(text, /\b(?:balance|workspace)\.[a-z]/u, locale);
+        assert.doesNotMatch(text, /\b(?:balance|workspace|activity)\.[a-z]/u, locale);
         collapseButton.props.onClick();
         assert.equal(
           collectText(findWorkspaceExpandToggle(renderScenario())),
           dictionary['workspace.expand'],
         );
+      }
+      const modeButton = (value) => findNodes(page, 'button')
+        .find((node) => node.props['data-activity-mode'] === value);
+      const clickMode = (value) => {
+        modeButton(value).props.onClick();
+        page = renderScenario();
+      };
+      const hoverDailyCell = () => {
+        const cell = findNodes(page, 'button')
+          .find((node) => node.props.className === 'bu-activity-cell'
+            && node.props['data-activity-date'] !== undefined);
+        assert.ok(cell);
+        cell.props.onMouseEnter();
+        page = renderScenario();
+      };
+      const hoverWeek = () => {
+        const week = findNodes(page, 'button')
+          .find((node) => node.props.className === 'bu-activity-week-column');
+        assert.ok(week);
+        week.props.onMouseEnter();
+        page = renderScenario();
+      };
+      if (modeButton('daily') !== undefined) {
+        clickMode('daily');
+        hoverDailyCell();
+        clickMode('weekly');
+        hoverWeek();
+        text = collectText(page);
+        assert.equal(text.includes('MISSING:'), false, `${locale}: ${text}`);
+        assert.match(text, new RegExp(dictionary['activity.mode.weekly'], 'u'));
+        clickMode('cumulative');
+        hoverWeek();
+        text = collectText(page);
+        assert.equal(text.includes('MISSING:'), false, `${locale}: ${text}`);
+        assert.doesNotMatch(text, /\b(?:balance|workspace|activity)\.[a-z]/u, locale);
       }
     }
     assert.deepEqual(missing, []);

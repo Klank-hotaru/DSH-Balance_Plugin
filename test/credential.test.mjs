@@ -129,7 +129,7 @@ test('Host service returns only a sanitized credential status', async () => {
 
   assert.deepEqual(
     Object.keys(service),
-    ['credentialStatus', 'getBalance', 'listWorkspaces'],
+    ['credentialStatus', 'getBalance', 'listWorkspaces', 'getActivity'],
   );
   assert.equal(status, 'configured');
   assert.equal(JSON.stringify(status).includes(SECRET), false);

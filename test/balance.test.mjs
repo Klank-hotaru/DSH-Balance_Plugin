@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { apply } from '../index.js';
+import { ACTIVITY_ROUTE } from '../host/activity-usage.js';
 import {
   BALANCE_ROUTE,
   BALANCE_STATUS,
@@ -386,7 +387,8 @@ test('Host entry registers the balance service and a protected Web route', () =>
   assert.equal(typeof service.value.credentialStatus, 'function');
   assert.equal(typeof service.value.getBalance, 'function');
   assert.equal(typeof service.value.listWorkspaces, 'function');
-  assert.equal(routes.length, 2);
+  assert.equal(typeof service.value.getActivity, 'function');
+  assert.equal(routes.length, 3);
   assert.equal(routes[0].kind, 'exact');
   assert.equal(routes[0].path, BALANCE_ROUTE);
   assert.equal(routes[0].auth, 'required');
@@ -395,4 +397,8 @@ test('Host entry registers the balance service and a protected Web route', () =>
   assert.equal(routes[1].path, WORKSPACES_ROUTE);
   assert.equal(routes[1].auth, 'required');
   assert.equal(typeof routes[1].handler, 'function');
+  assert.equal(routes[2].kind, 'exact');
+  assert.equal(routes[2].path, ACTIVITY_ROUTE);
+  assert.equal(routes[2].auth, 'required');
+  assert.equal(typeof routes[2].handler, 'function');
 });

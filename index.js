@@ -1,5 +1,10 @@
 /** Host half of the plugin; the Client module owns the settings page entry. */
 import {
+  ACTIVITY_ROUTE,
+  createActivityRouteHandler,
+  listActivityUsage,
+} from './host/activity-usage.js';
+import {
   BALANCE_ROUTE,
   createBalanceRouteHandler,
   fetchOfficialBalance,
@@ -18,6 +23,7 @@ import {
  *   credentialStatus: (signal?: AbortSignal) => Promise<string>,
  *   getBalance: (signal?: AbortSignal) => Promise<object>,
  *   listWorkspaces: (signal?: AbortSignal) => Promise<object>,
+ *   getActivity: (timeZone: string, signal?: AbortSignal) => Promise<object>,
  * }} Host service.
  */
 export function createBalanceUsageService(ctx) {
@@ -31,6 +37,9 @@ export function createBalanceUsageService(ctx) {
     },
     async listWorkspaces(signal) {
       return listWorkspaceUsage(ctx, signal);
+    },
+    async getActivity(timeZone, signal) {
+      return listActivityUsage(ctx, timeZone, signal);
     },
   };
 }
@@ -62,6 +71,15 @@ export function apply(ctx) {
         handler: createWorkspacesRouteHandler(service),
       }),
       'balance-usage: workspaces route',
+    );
+    webCtx.effect(
+      () => webServer.register({
+        kind: 'exact',
+        path: ACTIVITY_ROUTE,
+        auth: 'required',
+        handler: createActivityRouteHandler(service),
+      }),
+      'balance-usage: activity route',
     );
   });
 }

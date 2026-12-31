@@ -8,6 +8,7 @@ window.__ModuleLoader__.load({
     const SECTION_ID = 'balance-usage';
     const BALANCE_ENDPOINT = '/api/dsh-balance-usage/balance';
     const WORKSPACES_ENDPOINT = '/api/dsh-balance-usage/workspaces';
+    const ACTIVITY_ENDPOINT = '/api/dsh-balance-usage/activity';
 
     const dictionaries = {
       zh: {
@@ -61,6 +62,30 @@ window.__ModuleLoader__.load({
         'workspace.tokens.one': 'tokens',
         'workspace.unavailable': '暂不可用',
         'workspace.updatedAt': '更新于 {time}',
+        'activity.title': 'Token 活动',
+        'activity.loading': '正在读取 Token 活动…',
+        'activity.refreshing': '正在刷新 Token 活动…',
+        'activity.stale': '当前显示最近一次成功读取的 Token 活动。',
+        'activity.empty': '暂无 Token 活动',
+        'activity.error.title': '暂时无法读取 Token 活动',
+        'activity.error.detail': 'DSH 会话用量数据暂不可用，请稍后重试。',
+        'activity.updatedAt': '更新于 {time}',
+        'activity.year': '{year}年',
+        'activity.year.previous': '查看上一年（{year}）',
+        'activity.year.next': '查看下一年（{year}）',
+        'activity.mode.label': '统计口径',
+        'activity.mode.daily': '每天',
+        'activity.mode.weekly': '每周',
+        'activity.mode.cumulative': '累计总量',
+        'activity.chart.label': '{year} 年 Token 活动',
+        'activity.instructions': '使用方向键移动，聚焦或悬停可查看 Token 数量。',
+        'activity.legend.less': '少',
+        'activity.legend.more': '多',
+        'activity.legend.weekly': '每格为当年最大周用量的 1/7，最多点亮 7 格',
+        'activity.legend.cumulative': '柱高表示截至当周的累计总量，最新可用的一周为满格',
+        'activity.tooltip.day': '{date}',
+        'activity.tooltip.week': '{start}–{end} 的一周',
+        'activity.tooltip.cumulative': '截至 {end} 的累计总量',
       },
       en: {
         nav: 'API balance & usage',
@@ -113,6 +138,30 @@ window.__ModuleLoader__.load({
         'workspace.tokens.one': 'token',
         'workspace.unavailable': 'Unavailable',
         'workspace.updatedAt': 'Updated at {time}',
+        'activity.title': 'Token activity',
+        'activity.loading': 'Loading token activity…',
+        'activity.refreshing': 'Refreshing token activity…',
+        'activity.stale': 'Showing the last successfully loaded token activity.',
+        'activity.empty': 'No token activity yet',
+        'activity.error.title': 'Token activity is temporarily unavailable',
+        'activity.error.detail': 'DSH session usage data is unavailable. Try again later.',
+        'activity.updatedAt': 'Updated at {time}',
+        'activity.year': '{year}',
+        'activity.year.previous': 'View previous year ({year})',
+        'activity.year.next': 'View next year ({year})',
+        'activity.mode.label': 'Aggregation',
+        'activity.mode.daily': 'Daily',
+        'activity.mode.weekly': 'Weekly',
+        'activity.mode.cumulative': 'Cumulative',
+        'activity.chart.label': 'Token activity in {year}',
+        'activity.instructions': 'Use the arrow keys to move. Focus or hover to view token counts.',
+        'activity.legend.less': 'Less',
+        'activity.legend.more': 'More',
+        'activity.legend.weekly': 'Each cell is 1/7 of the year’s largest week; up to 7 cells light up',
+        'activity.legend.cumulative': 'Bar height shows cumulative usage through each week; the latest available week is full',
+        'activity.tooltip.day': '{date}',
+        'activity.tooltip.week': 'Week of {start}–{end}',
+        'activity.tooltip.cumulative': 'Cumulative through {end}',
       },
     };
 
@@ -150,6 +199,14 @@ window.__ModuleLoader__.load({
       WORKSPACE_SORT_OPTIONS.map((option) => option.value),
     );
     const WORKSPACE_DEFAULT_VISIBLE_COUNT = 5;
+    const ACTIVITY_MODES = Object.freeze([
+      { value: 'daily', labelKey: 'activity.mode.daily' },
+      { value: 'weekly', labelKey: 'activity.mode.weekly' },
+      { value: 'cumulative', labelKey: 'activity.mode.cumulative' },
+    ]);
+    const ACTIVITY_MODE_VALUES = Object.freeze(ACTIVITY_MODES.map((mode) => mode.value));
+    const ACTIVITY_BAR_MODES = Object.freeze(['weekly', 'cumulative']);
+    const DAY_MILLISECONDS = 86_400_000;
     const TOKEN_COMPACT_THRESHOLD = 10_000n;
     const TOKEN_DECIMAL_SCALE = 100n;
     const TOKEN_UNIT_ROLLOVER = 1_000n;
@@ -669,6 +726,347 @@ window.__ModuleLoader__.load({
   overflow-wrap: anywhere;
 }
 
+.bu-activity-controls {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+
+.bu-activity-year-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bu-activity-year-button {
+  min-width: 28px;
+  padding: 0 6px;
+  font-size: 14px;
+}
+
+.bu-activity-year {
+  min-width: 5ch;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bu-activity-modes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bu-activity-mode {
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .bu-activity-mode:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.bu-activity-mode:active {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+.bu-activity-mode[aria-pressed='true'] {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.bu-activity-mode:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid
+    var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.bu-activity-status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bu-activity-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+}
+
+.bu-activity-scroll {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.bu-activity-chart {
+  --bu-activity-size: clamp(11px, 1.25vw, 13px);
+  --bu-activity-gap: 4px;
+  display: inline-block;
+  min-width: max-content;
+}
+
+.bu-activity-grid {
+  display: grid;
+  grid-template-rows: repeat(7, var(--bu-activity-size));
+  grid-auto-flow: column;
+  grid-auto-columns: var(--bu-activity-size);
+  gap: var(--bu-activity-gap);
+}
+
+.bu-activity-cell {
+  box-sizing: border-box;
+  display: block;
+  width: var(--bu-activity-size);
+  height: var(--bu-activity-size);
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.bu-activity-cell-outside {
+  background: transparent;
+  pointer-events: none;
+}
+
+.bu-activity-cell-future {
+  background: color-mix(in srgb, var(--dsw-alias-label-secondary) 8%, var(--dsw-alias-bg-layer-1));
+  opacity: 0.4;
+  cursor: default;
+  pointer-events: none;
+}
+
+.bu-activity-cell[data-level='0'],
+.bu-activity-legend-swatch[data-level='0'] {
+  background: color-mix(in srgb, var(--dsw-alias-label-secondary) 16%, var(--dsw-alias-bg-layer-1));
+}
+
+.bu-activity-cell[data-level='1'],
+.bu-activity-legend-swatch[data-level='1'] {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 22%, var(--dsw-alias-bg-layer-1));
+}
+
+.bu-activity-cell[data-level='2'],
+.bu-activity-legend-swatch[data-level='2'] {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 42%, var(--dsw-alias-bg-layer-1));
+}
+
+.bu-activity-cell[data-level='3'],
+.bu-activity-legend-swatch[data-level='3'] {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 68%, var(--dsw-alias-bg-layer-1));
+}
+
+.bu-activity-cell[data-level='4'],
+.bu-activity-legend-swatch[data-level='4'] {
+  background: var(--dsw-alias-state-business-primary);
+}
+
+@media (hover: hover) {
+  .bu-activity-cell:not(.bu-activity-cell-outside):not(.bu-activity-cell-future):hover {
+    outline: var(--dsw-focus-ring-width) solid
+      var(--dsw-alias-border-l2);
+    outline-offset: 1px;
+  }
+}
+
+.bu-activity-cell:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline: var(--dsw-focus-ring-width) solid
+    var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.bu-activity-week-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: var(--bu-activity-size);
+  gap: var(--bu-activity-gap);
+}
+
+.bu-activity-week-column {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--bu-activity-gap);
+  width: var(--bu-activity-size);
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.bu-activity-week-cell {
+  display: block;
+  width: var(--bu-activity-size);
+  height: var(--bu-activity-size);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--dsw-alias-label-secondary) 16%, var(--dsw-alias-bg-layer-1));
+}
+
+.bu-activity-week-cell[data-lit='true'] {
+  background: var(--dsw-alias-state-business-primary);
+}
+
+.bu-activity-week-column-future {
+  opacity: 0.4;
+  cursor: default;
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .bu-activity-week-column:not(.bu-activity-week-column-future):hover {
+    outline: var(--dsw-focus-ring-width) solid
+      var(--dsw-alias-border-l2);
+    outline-offset: 1px;
+  }
+}
+
+.bu-activity-week-column:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline: var(--dsw-focus-ring-width) solid
+    var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.bu-activity-tooltip {
+  position: absolute;
+  z-index: 20;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: max-content;
+  max-width: 240px;
+  padding: 8px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md, var(--dsw-radius-sm));
+  background: var(--dsw-alias-bg-overlay);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.bu-activity-tooltip-title {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.bu-activity-tooltip-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.bu-activity-months {
+  display: grid;
+  column-gap: var(--bu-activity-gap);
+  height: 18px;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.bu-activity-month {
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.bu-activity-footer {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.bu-activity-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.bu-activity-legend-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.bu-activity-legend-swatch {
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.bu-activity-week-legend {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+  text-align: right;
+}
+
+.bu-activity-help {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (pointer: coarse) {
+  .bu-activity-chart {
+    --bu-activity-size: 18px;
+    --bu-activity-gap: 6px;
+  }
+}
+
 `;
 
     function BalanceUsageIcon({ size }) {
@@ -774,6 +1172,192 @@ window.__ModuleLoader__.load({
       return `${formatScaledTokens(hundredths, locale)}${TOKEN_UNITS[unitIndex].suffix}`;
     }
 
+    function currentTimeZone() {
+      try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      } catch {
+        return 'UTC';
+      }
+    }
+
+    function localDateKey(date) {
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+        date.getDate(),
+      ).padStart(2, '0')}`;
+    }
+
+    function parseActivityDate(dateKey) {
+      if (typeof dateKey !== 'string') return null;
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(dateKey);
+      if (match === null) return null;
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      const day = Number(match[3]);
+      const date = new Date(Date.UTC(year, month - 1, day));
+      if (date.getUTCFullYear() !== year
+        || date.getUTCMonth() !== month - 1
+        || date.getUTCDate() !== day) {
+        return null;
+      }
+      return date;
+    }
+
+    function utcDateKey(date) {
+      return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(
+        date.getUTCDate(),
+      ).padStart(2, '0')}`;
+    }
+
+    function addUtcDays(date, days) {
+      return new Date(date.getTime() + (days * DAY_MILLISECONDS));
+    }
+
+    function startOfUtcWeek(date) {
+      const offset = (date.getUTCDay() + 6) % 7;
+      return addUtcDays(date, -offset);
+    }
+
+    function createActivityCalendar(year) {
+      const firstDay = new Date(Date.UTC(year, 0, 1));
+      const lastDay = new Date(Date.UTC(year, 11, 31));
+      const gridStart = startOfUtcWeek(firstDay);
+      const gridEnd = addUtcDays(startOfUtcWeek(lastDay), 6);
+      const weeks = ((gridEnd.getTime() - gridStart.getTime()) / DAY_MILLISECONDS + 1) / 7;
+      const cells = [];
+      for (let week = 0; week < weeks; week += 1) {
+        for (let weekday = 0; weekday < 7; weekday += 1) {
+          const date = addUtcDays(gridStart, (week * 7) + weekday);
+          cells.push({
+            key: utcDateKey(date),
+            date,
+            week,
+            weekday,
+            inYear: date.getUTCFullYear() === year,
+            weekKey: utcDateKey(startOfUtcWeek(date)),
+          });
+        }
+      }
+      const months = [];
+      for (let month = 0; month < 12; month += 1) {
+        const date = new Date(Date.UTC(year, month, 1));
+        months.push({
+          month,
+          date,
+          week: Math.floor((date.getTime() - gridStart.getTime()) / DAY_MILLISECONDS / 7),
+        });
+      }
+      return {
+        year,
+        weeks,
+        cells,
+        months,
+      };
+    }
+
+    function createActivityModel(days, year) {
+      const calendar = createActivityCalendar(year);
+      const totals = new Map();
+      for (const day of days) totals.set(day.date, BigInt(day.tokens));
+      const sortedDays = [...totals.entries()]
+        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+      const weeklyCache = new Map();
+      const cumulativeCache = new Map();
+
+      const weeklyTotal = (weekStart) => {
+        const key = utcDateKey(weekStart);
+        if (weeklyCache.has(key)) return weeklyCache.get(key);
+        let total = 0n;
+        for (let offset = 0; offset < 7; offset += 1) {
+          total += totals.get(utcDateKey(addUtcDays(weekStart, offset))) ?? 0n;
+        }
+        weeklyCache.set(key, total);
+        return total;
+      };
+
+      const cumulativeTotal = (weekStart) => {
+        const key = utcDateKey(weekStart);
+        if (cumulativeCache.has(key)) return cumulativeCache.get(key);
+        const endKey = utcDateKey(addUtcDays(weekStart, 6));
+        let total = 0n;
+        for (const [date, tokens] of sortedDays) {
+          if (date > endKey) break;
+          total += tokens;
+        }
+        cumulativeCache.set(key, total);
+        return total;
+      };
+
+      const valueForDate = (dateKey, mode) => {
+        if (mode === 'daily') return totals.get(dateKey) ?? 0n;
+        const date = parseActivityDate(dateKey);
+        if (date === null) return 0n;
+        const weekStart = startOfUtcWeek(date);
+        if (mode === 'weekly') return weeklyTotal(weekStart);
+        return cumulativeTotal(weekStart);
+      };
+
+      return {
+        calendar,
+        totals,
+        valueForDate,
+      };
+    }
+
+    function activityColorLevel(value, maximum) {
+      if (value <= 0n || maximum <= 0n) return 0;
+      const percentOfMaximum = value * 100n;
+      if (percentOfMaximum >= maximum * 75n) return 4;
+      if (percentOfMaximum >= maximum * 40n) return 3;
+      if (percentOfMaximum >= maximum * 15n) return 2;
+      return 1;
+    }
+
+    function activityLitCellCount(value, maximum) {
+      if (value <= 0n || maximum <= 0n) return 0;
+      if (value >= maximum) return 7;
+      // Ceiling: any positive remainder lights a full cell.
+      return Math.min(7, Number(((value * 7n) + maximum - 1n) / maximum));
+    }
+
+    function formatActivityDate(date, locale, includeYear = false) {
+      try {
+        const options = {
+          month: 'short',
+          day: 'numeric',
+          timeZone: 'UTC',
+        };
+        if (includeYear) options.year = 'numeric';
+        return new Intl.DateTimeFormat(locale, options).format(date);
+      } catch {
+        return utcDateKey(date);
+      }
+    }
+
+    function formatActivityMonth(date, locale) {
+      try {
+        return new Intl.DateTimeFormat(locale, {
+          month: 'short',
+          timeZone: 'UTC',
+        }).format(date);
+      } catch {
+        return String(date.getUTCMonth() + 1);
+      }
+    }
+
+    function formatActivityFullDate(date, locale) {
+      try {
+        return new Intl.DateTimeFormat(locale, {
+          weekday: 'long',
+          year: 'numeric',
+          month: 'short',
+          day: 'numeric',
+          timeZone: 'UTC',
+        }).format(date);
+      } catch {
+        return utcDateKey(date);
+      }
+    }
+
     function isBalanceEntry(value) {
       return value !== null
         && typeof value === 'object'
@@ -811,6 +1395,30 @@ window.__ModuleLoader__.load({
         && Number.isFinite(Date.parse(payload.updatedAt))
         && Array.isArray(payload.workspaces)
         && payload.workspaces.every(isWorkspaceEntry);
+    }
+
+    function isActivityDay(value) {
+      return value !== null
+        && typeof value === 'object'
+        && parseActivityDate(value.date) !== null
+        && Number.isSafeInteger(value.tokens)
+        && value.tokens >= 0;
+    }
+
+    function isActivitySnapshot(payload) {
+      if (typeof payload.updatedAt !== 'string'
+        || !Number.isFinite(Date.parse(payload.updatedAt))
+        || typeof payload.timeZone !== 'string'
+        || payload.timeZone === ''
+        || !Array.isArray(payload.days)) {
+        return false;
+      }
+      let previous = '';
+      for (const day of payload.days) {
+        if (!isActivityDay(day) || day.date <= previous) return false;
+        previous = day.date;
+      }
+      return true;
     }
 
     function remoteFailureReason(response, payload) {
@@ -1169,6 +1777,569 @@ window.__ModuleLoader__.load({
       return state;
     }
 
+    function selectActivityState(state) {
+      return state;
+    }
+
+    function renderActivityError(t) {
+      return h(
+        'div',
+        { className: 'bu-error-body' },
+        h('p', { className: 'bu-error-title' }, t('activity.error.title')),
+        h('p', { className: 'bu-error-detail' }, t('activity.error.detail')),
+      );
+    }
+
+    function renderActivityStatus(state, t) {
+      if (state?.phase === 'ready') {
+        const children = [];
+        if (state.data.days.length === 0) {
+          children.push(h('p', { className: 'bu-secondary' }, t('activity.empty')));
+        }
+        if (state.refreshing === true) {
+          children.push(h('p', { className: 'bu-secondary' }, t('activity.refreshing')));
+        }
+        if (state.reason !== undefined) {
+          children.push(h('p', { className: 'bu-secondary' }, t('activity.stale')));
+          children.push(renderActivityError(t));
+        }
+        if (children.length === 0) return null;
+        return h('div', { className: 'bu-activity-status' }, ...children);
+      }
+      if (state?.phase === 'error') return renderActivityError(t);
+      return h('p', { className: 'bu-secondary' }, t('activity.loading'));
+    }
+
+    function renderActivityControls(
+      mode,
+      year,
+      minYear,
+      currentYear,
+      t,
+      onChangeMode,
+      onStepYear,
+    ) {
+      return h(
+        'div',
+        { className: 'bu-activity-controls' },
+        h(
+          'div',
+          { className: 'bu-activity-year-nav' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'bu-button bu-activity-year-button',
+              'data-activity-year-step': '-1',
+              'aria-label': t('activity.year.previous', { year: year - 1 }),
+              disabled: year <= minYear,
+              onClick: () => onStepYear(-1),
+            },
+            h('span', { 'aria-hidden': true }, '‹'),
+          ),
+          h('span', { className: 'bu-activity-year' }, t('activity.year', { year })),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'bu-button bu-activity-year-button',
+              'data-activity-year-step': '1',
+              'aria-label': t('activity.year.next', { year: year + 1 }),
+              disabled: year >= currentYear,
+              onClick: () => onStepYear(1),
+            },
+            h('span', { 'aria-hidden': true }, '›'),
+          ),
+        ),
+        h(
+          'div',
+          {
+            className: 'bu-activity-modes',
+            role: 'group',
+            'aria-label': t('activity.mode.label'),
+          },
+          ACTIVITY_MODES.map((item) => h(
+            'button',
+            {
+              key: item.value,
+              type: 'button',
+              className: 'bu-activity-mode',
+              'data-activity-mode': item.value,
+              'aria-pressed': mode === item.value,
+              onClick: () => onChangeMode(item.value),
+            },
+            t(item.labelKey),
+          )),
+        ),
+      );
+    }
+
+    function renderActivityLegend(t, mode) {
+      if (ACTIVITY_BAR_MODES.includes(mode)) {
+        const legendKey = mode === 'weekly'
+          ? 'activity.legend.weekly'
+          : 'activity.legend.cumulative';
+        return h(
+          'div',
+          { className: 'bu-activity-footer' },
+          h('span', { className: 'bu-activity-week-legend' }, t(legendKey)),
+        );
+      }
+      return h(
+        'div',
+        { className: 'bu-activity-footer' },
+        h(
+          'div',
+          { className: 'bu-activity-legend' },
+          h('span', null, t('activity.legend.less')),
+          h(
+            'span',
+            { className: 'bu-activity-legend-swatches', 'aria-hidden': true },
+            [0, 1, 2, 3, 4].map((level) => h('span', {
+              key: level,
+              className: 'bu-activity-legend-swatch',
+              'data-level': String(level),
+            })),
+          ),
+          h('span', null, t('activity.legend.more')),
+        ),
+      );
+    }
+
+    function activityTooltipGeometry(event, cardRef) {
+      const rect = event?.currentTarget?.getBoundingClientRect?.();
+      if (rect === undefined || rect === null) return null;
+      const containerRect = cardRef?.current?.getBoundingClientRect?.();
+      const viewportWidth = typeof window !== 'undefined'
+        && typeof window.innerWidth === 'number'
+        ? window.innerWidth
+        : rect.right + 160;
+      const viewportHeight = typeof window !== 'undefined'
+        && typeof window.innerHeight === 'number'
+        ? window.innerHeight
+        : rect.bottom + 160;
+      return {
+        cardLeft: containerRect?.left ?? 0,
+        cardTop: containerRect?.top ?? 0,
+        cardWidth: containerRect?.width ?? (viewportWidth - 16),
+        cellLeft: rect.left,
+        cellRight: rect.right,
+        cellTop: rect.top,
+        cellBottom: rect.bottom,
+        viewportWidth,
+        viewportHeight,
+      };
+    }
+
+    function activityTooltipMaxWidth(geometry) {
+      return Math.min(
+        240,
+        Math.max(80, Math.min(geometry.cardWidth - 16, geometry.viewportWidth - 16)),
+      );
+    }
+
+    function placeActivityTooltip(node, geometry) {
+      const width = node.offsetWidth;
+      const height = node.offsetHeight;
+      const boundsLeft = Math.max(8, geometry.cardLeft + 8);
+      const boundsRight = Math.min(
+        geometry.viewportWidth - 8,
+        geometry.cardLeft + geometry.cardWidth - 8,
+      );
+      const minLeft = boundsLeft;
+      const maxLeft = Math.max(minLeft, boundsRight - width);
+      const center = geometry.cellLeft + ((geometry.cellRight - geometry.cellLeft) / 2);
+      const left = Math.min(Math.max(center - (width / 2), minLeft), maxLeft);
+      const aboveTop = geometry.cellTop - 8 - height;
+      const belowTop = geometry.cellBottom + 8;
+      let top;
+      if (aboveTop >= 8) {
+        top = aboveTop;
+      } else if (belowTop + height <= geometry.viewportHeight - 8) {
+        top = belowTop;
+      } else {
+        top = Math.max(
+          8,
+          Math.min(geometry.viewportHeight - 8 - height, belowTop),
+        );
+      }
+      node.style.left = `${left - geometry.cardLeft}px`;
+      node.style.top = `${top - geometry.cardTop}px`;
+      node.style.visibility = 'visible';
+    }
+
+    function activityTooltipTitle(date, mode, t, locale) {
+      const weekStart = startOfUtcWeek(date);
+      const weekEnd = addUtcDays(weekStart, 6);
+      if (mode === 'daily') {
+        return t('activity.tooltip.day', {
+          date: formatActivityDate(date, locale),
+        });
+      }
+      if (mode === 'weekly') {
+        const crossYear = weekStart.getUTCFullYear() !== weekEnd.getUTCFullYear();
+        return t('activity.tooltip.week', {
+          start: formatActivityDate(weekStart, locale, crossYear),
+          end: formatActivityDate(weekEnd, locale, crossYear),
+        });
+      }
+      return t('activity.tooltip.cumulative', {
+        end: formatActivityDate(weekEnd, locale, true),
+      });
+    }
+
+    function activityCellLabel(date, value, mode, t, locale) {
+      const unit = t(value === 1n ? 'workspace.tokens.one' : 'workspace.tokens');
+      const quantity = `${formatTokens(value, locale)} ${unit}`;
+      const fullDate = formatActivityFullDate(date, locale);
+      if (mode === 'daily') return `${fullDate}, ${quantity}`;
+      return `${fullDate}, ${activityTooltipTitle(date, mode, t, locale)}, ${quantity}`;
+    }
+
+    function activityWeekLabel(date, value, mode, t, locale) {
+      const unit = t(value === 1n ? 'workspace.tokens.one' : 'workspace.tokens');
+      const quantity = `${formatTokens(value, locale)} ${unit}`;
+      return `${activityTooltipTitle(date, mode, t, locale)}, ${quantity}`;
+    }
+
+    function renderActivityTooltip(
+      activeDate,
+      value,
+      mode,
+      tooltipPosition,
+      t,
+      locale,
+    ) {
+      const date = parseActivityDate(activeDate);
+      if (date === null) return null;
+      const title = activityTooltipTitle(date, mode, t, locale);
+      const style = tooltipPosition === null
+        ? undefined
+        : {
+          left: '0px',
+          top: '0px',
+          maxWidth: `${activityTooltipMaxWidth(tooltipPosition)}px`,
+          visibility: 'hidden',
+        };
+      const registerTooltip = tooltipPosition === null
+        ? undefined
+        : (node) => {
+          if (node !== null) placeActivityTooltip(node, tooltipPosition);
+        };
+      return h(
+        'div',
+        {
+          ref: registerTooltip,
+          id: 'bu-activity-tooltip',
+          role: 'tooltip',
+          className: 'bu-activity-tooltip',
+          style,
+        },
+        h('span', { className: 'bu-activity-tooltip-title' }, title),
+        h(
+          'span',
+          { className: 'bu-activity-tooltip-value' },
+          h('span', null, formatTokens(value, locale)),
+          h('span', null, t(value === 1n ? 'workspace.tokens.one' : 'workspace.tokens')),
+        ),
+      );
+    }
+
+    function renderActivityMonths(calendar, locale) {
+      return h(
+        'div',
+        {
+          className: 'bu-activity-months',
+          style: {
+            gridTemplateColumns: `repeat(${calendar.weeks}, var(--bu-activity-size))`,
+          },
+          'aria-hidden': true,
+        },
+        ...calendar.months.map((month) => h(
+          'span',
+          {
+            key: month.month,
+            className: 'bu-activity-month',
+            style: { gridColumnStart: month.week + 1 },
+          },
+          formatActivityMonth(month.date, locale),
+        )),
+      );
+    }
+
+    function renderActivityCard(options) {
+      const {
+        mode,
+        year,
+        locale,
+        t,
+        cardRef,
+        scrollRef,
+        grid,
+        months,
+        tooltip,
+      } = options;
+      return h(
+        'div',
+        { ref: cardRef, className: 'bu-activity-card' },
+        h(
+          'p',
+          { id: 'bu-activity-instructions', className: 'bu-activity-help' },
+          t('activity.instructions'),
+        ),
+        h(
+          'div',
+          {
+            ref: scrollRef,
+            className: 'bu-activity-scroll',
+            role: 'group',
+            'aria-label': t('activity.chart.label', { year }),
+            'aria-describedby': 'bu-activity-instructions',
+          },
+          h(
+            'div',
+            { className: 'bu-activity-chart' },
+            grid,
+            months,
+          ),
+        ),
+        tooltip,
+        renderActivityLegend(t, mode),
+      );
+    }
+
+    function renderActivityContent(state, options) {
+      if (state?.phase !== 'ready' || state.data.days.length === 0) return null;
+      const {
+        mode,
+        year,
+        todayKey,
+        focusDate,
+        activeDate,
+        tooltipPosition,
+        t,
+        locale,
+        gridRef,
+        cardRef,
+        scrollRef,
+        onHover,
+        onLeaveHover,
+        onFocus,
+        onBlur,
+        onKeyDown,
+      } = options;
+      if (ACTIVITY_BAR_MODES.includes(mode)) {
+        return renderActivityBarContent(state, options);
+      }
+      const model = createActivityModel(state.data.days, year);
+      const { calendar } = model;
+      const values = new Map();
+      let maximum = 0n;
+      for (const cell of calendar.cells) {
+        if (!cell.inYear || cell.key > todayKey) continue;
+        const value = model.valueForDate(cell.key, mode);
+        values.set(cell.key, value);
+        if (value > maximum) maximum = value;
+      }
+      const fallbackFocus = `${year}-01-01`;
+      const focusKey = typeof focusDate === 'string' && focusDate.startsWith(`${year}-`)
+        ? focusDate
+        : fallbackFocus;
+      const cells = calendar.cells.map((cell) => {
+        if (!cell.inYear) {
+          return h('span', {
+            key: cell.key,
+            className: 'bu-activity-cell bu-activity-cell-outside',
+            'aria-hidden': true,
+          });
+        }
+        if (cell.key > todayKey) {
+          return h('span', {
+            key: cell.key,
+            className: 'bu-activity-cell bu-activity-cell-future',
+            'aria-hidden': true,
+          });
+        }
+        const value = values.get(cell.key) ?? 0n;
+        const level = activityColorLevel(value, maximum);
+        return h('button', {
+          key: cell.key,
+          type: 'button',
+          className: 'bu-activity-cell',
+          'data-activity-date': cell.key,
+          'data-level': String(level),
+          'aria-label': activityCellLabel(cell.date, value, mode, t, locale),
+          'aria-describedby': activeDate === cell.key ? 'bu-activity-tooltip' : undefined,
+          tabIndex: cell.key === focusKey ? 0 : -1,
+          onMouseEnter: (event) => onHover(cell.key, event),
+          onMouseLeave: () => onLeaveHover(cell.key),
+          onFocus: (event) => onFocus(cell.key, event),
+          onBlur: () => onBlur(cell.key),
+          onClick: (event) => onFocus(cell.key, event),
+          onKeyDown: (event) => onKeyDown(event, cell.key),
+        });
+      });
+      const activeCell = activeDate === null
+        ? undefined
+        : calendar.cells.find((cell) => cell.key === activeDate);
+      const activeValue = activeCell !== undefined
+        && activeCell.inYear
+        && activeCell.key <= todayKey
+        ? values.get(activeCell.key)
+        : undefined;
+      const tooltip = activeCell !== undefined && activeValue !== undefined
+        ? renderActivityTooltip(
+          activeCell.key,
+          activeValue,
+          mode,
+          tooltipPosition,
+          t,
+          locale,
+        )
+        : null;
+      return renderActivityCard({
+        mode,
+        year,
+        locale,
+        t,
+        cardRef,
+        scrollRef,
+        grid: h(
+          'div',
+          {
+            ref: gridRef,
+            className: 'bu-activity-grid',
+          },
+          ...cells,
+        ),
+        months: renderActivityMonths(calendar, locale),
+        tooltip,
+      });
+    }
+
+    function renderActivityBarContent(state, options) {
+      if (state?.phase !== 'ready' || state.data.days.length === 0) return null;
+      const {
+        mode,
+        year,
+        todayKey,
+        focusDate,
+        activeDate,
+        tooltipPosition,
+        t,
+        locale,
+        gridRef,
+        cardRef,
+        scrollRef,
+        onHover,
+        onLeaveHover,
+        onFocus,
+        onBlur,
+        onKeyDown,
+      } = options;
+      const model = createActivityModel(state.data.days, year);
+      const { calendar } = model;
+      const weeks = [];
+      let maximum = 0n;
+      for (let week = 0; week < calendar.weeks; week += 1) {
+        const first = calendar.cells[week * 7];
+        const value = model.valueForDate(first.key, mode);
+        const future = first.key > todayKey;
+        if (!future && value > maximum) maximum = value;
+        weeks.push({
+          key: first.key,
+          date: first.date,
+          value,
+          future,
+          lit: 0,
+        });
+      }
+      for (const week of weeks) {
+        if (!week.future) week.lit = activityLitCellCount(week.value, maximum);
+      }
+      const availableWeeks = weeks.filter((week) => !week.future);
+      const parsedFocus = parseActivityDate(focusDate);
+      const focusWeek = parsedFocus === null ? null : startOfUtcWeek(parsedFocus);
+      let focusUnit = focusWeek === null
+        ? undefined
+        : availableWeeks.find((week) => week.key === utcDateKey(focusWeek));
+      if (focusUnit === undefined) {
+        const today = parseActivityDate(todayKey);
+        const currentWeek = today === null ? null : startOfUtcWeek(today);
+        focusUnit = availableWeeks.find(
+          (week) => currentWeek !== null && week.key === utcDateKey(currentWeek),
+        ) ?? availableWeeks[0] ?? weeks[0];
+      }
+      const activeWeek = activeDate === null
+        ? undefined
+        : weeks.find((week) => week.key === activeDate && !week.future);
+      const columns = weeks.map((week) => {
+        const cells = Array.from({ length: 7 }, (_, slot) => h('span', {
+          key: slot,
+          className: 'bu-activity-week-cell',
+          'data-lit': slot >= 7 - week.lit ? 'true' : 'false',
+        }));
+        if (week.future) {
+          return h(
+            'div',
+            {
+              key: week.key,
+              className: 'bu-activity-week-column bu-activity-week-column-future',
+              'aria-hidden': true,
+            },
+            ...cells,
+          );
+        }
+        return h(
+          'button',
+          {
+            key: week.key,
+            type: 'button',
+            className: 'bu-activity-week-column',
+            'data-activity-week': week.key,
+            'aria-label': activityWeekLabel(week.date, week.value, mode, t, locale),
+            'aria-describedby': activeDate === week.key ? 'bu-activity-tooltip' : undefined,
+            tabIndex: week.key === focusUnit.key ? 0 : -1,
+            onMouseEnter: (event) => onHover(week.key, event),
+            onMouseLeave: () => onLeaveHover(week.key),
+            onFocus: (event) => onFocus(week.key, event),
+            onBlur: () => onBlur(week.key),
+            onClick: (event) => onFocus(week.key, event),
+            onKeyDown: (event) => onKeyDown(event, week.key),
+          },
+          ...cells,
+        );
+      });
+      const tooltip = activeWeek === undefined
+        ? null
+        : renderActivityTooltip(
+          activeWeek.key,
+          activeWeek.value,
+          mode,
+          tooltipPosition,
+          t,
+          locale,
+        );
+      return renderActivityCard({
+        mode,
+        year,
+        locale,
+        t,
+        cardRef,
+        scrollRef,
+        grid: h(
+          'div',
+          {
+            ref: gridRef,
+            className: 'bu-activity-week-grid',
+          },
+          ...columns,
+        ),
+        months: renderActivityMonths(calendar, locale),
+        tooltip,
+      });
+    }
+
     function isBusyState(state) {
       return state?.phase === 'loading' || state?.refreshing === true;
     }
@@ -1177,44 +2348,91 @@ window.__ModuleLoader__.load({
       t,
       useBalance,
       useWorkspaces,
+      useActivity,
       loadBalance,
       loadWorkspaces,
+      loadActivity,
     }) {
       const balanceState = useBalance(selectBalanceState);
       const workspaceState = useWorkspaces(selectWorkspaceState);
+      const activityState = useActivity(selectActivityState);
+      const now = new Date();
+      const currentYear = now.getFullYear();
+      const todayKey = localDateKey(now);
       const [workspaceSort, setWorkspaceSort] = useState('default');
       const [workspaceSortOpen, setWorkspaceSortOpen] = useState(false);
       const [workspaceDetailed, setWorkspaceDetailed] = useState(false);
       const [workspaceExpanded, setWorkspaceExpanded] = useState(false);
+      const [activityMode, setActivityMode] = useState('daily');
+      const [activityYear, setActivityYear] = useState(currentYear);
+      const [activityFocusDate, setActivityFocusDate] = useState(todayKey);
+      const [activityActiveDate, setActivityActiveDate] = useState(null);
+      const [activityTooltip, setActivityTooltip] = useState(null);
+      const [activityHover, setActivityHover] = useState(null);
+      const [activityFocused, setActivityFocused] = useState(null);
       const statusRef = useRef(null);
       const controllerRef = useRef(null);
       const workspaceSortRef = useRef(null);
       const workspaceSortTriggerRef = useRef(null);
+      const activityGridRef = useRef(null);
+      const activityCardRef = useRef(null);
+      const activityScrollRef = useRef(null);
       useEffect(() => {
         const controller = new AbortController();
         controllerRef.current = controller;
         void loadBalance(controller.signal);
         void loadWorkspaces(controller.signal);
+        void loadActivity(controller.signal);
         return () => {
           controller.abort();
           if (controllerRef.current === controller) controllerRef.current = null;
         };
-      }, [loadBalance, loadWorkspaces]);
+      }, [loadActivity, loadBalance, loadWorkspaces]);
       const hasWorkspaceRows = workspaceState?.phase === 'ready'
         && workspaceState.data.workspaces.length > 0;
+      const activityDays = activityState?.phase === 'ready' ? activityState.data.days : [];
+      const hasActivityData = activityDays.length > 0;
+      const minActivityYear = hasActivityData
+        ? Math.min(currentYear, ...activityDays.map((day) => Number(day.date.slice(0, 4))))
+        : currentYear;
       useEffect(() => {
         if (!hasWorkspaceRows) setWorkspaceSortOpen(false);
       }, [hasWorkspaceRows]);
+      useEffect(() => {
+        if (activityActiveDate === null || typeof document === 'undefined') return undefined;
+        const closeOnEscape = (event) => {
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          setActivityHover(null);
+          setActivityFocused(null);
+          setActivityActiveDate(null);
+        };
+        document.addEventListener('keydown', closeOnEscape, true);
+        return () => document.removeEventListener('keydown', closeOnEscape, true);
+      }, [activityActiveDate]);
+      const activityUpdatedAt = activityState?.phase === 'ready'
+        ? activityState.data.updatedAt
+        : null;
+      useEffect(() => {
+        const node = activityScrollRef.current;
+        if (node === null) return;
+        node.scrollLeft = Math.max(0, node.scrollWidth - node.clientWidth);
+      }, [activityUpdatedAt, activityYear]);
       const locale = currentLocale();
       const balanceBusy = isBusyState(balanceState);
       const workspaceBusy = isBusyState(workspaceState);
-      const busy = balanceBusy || workspaceBusy;
-      const refreshing = balanceState?.refreshing === true || workspaceState?.refreshing === true;
+      const activityBusy = isBusyState(activityState);
+      const busy = balanceBusy || workspaceBusy || activityBusy;
+      const refreshing = balanceState?.refreshing === true
+        || workspaceState?.refreshing === true
+        || activityState?.refreshing === true;
       const refreshAll = () => {
         if (busy) return;
         const signal = controllerRef.current?.signal;
         void loadBalance(signal);
         void loadWorkspaces(signal);
+        void loadActivity(signal);
       };
       const retryBalance = () => {
         statusRef.current?.focus();
@@ -1247,6 +2465,190 @@ window.__ModuleLoader__.load({
         event.stopPropagation();
         setWorkspaceSortOpen(false);
         workspaceSortTriggerRef.current?.focus();
+      };
+      const changeActivityMode = (nextMode) => {
+        if (!ACTIVITY_MODE_VALUES.includes(nextMode) || nextMode === activityMode) return;
+        let nextFocus = activityFocusDate;
+        const nextIsBar = ACTIVITY_BAR_MODES.includes(nextMode);
+        const currentIsBar = ACTIVITY_BAR_MODES.includes(activityMode);
+        if (nextIsBar && !currentIsBar) {
+          const focus = parseActivityDate(activityFocusDate) ?? parseActivityDate(todayKey);
+          if (focus !== null) nextFocus = utcDateKey(startOfUtcWeek(focus));
+        } else if (!nextIsBar && currentIsBar) {
+          const focus = parseActivityDate(activityFocusDate);
+          const focusKey = focus === null ? null : utcDateKey(focus);
+          if (focus === null || focus.getUTCFullYear() !== activityYear) {
+            nextFocus = `${activityYear}-01-01`;
+          } else if (focusKey !== null && focusKey > todayKey) {
+            nextFocus = activityYear === currentYear ? todayKey : `${activityYear}-12-31`;
+          }
+        }
+        setActivityMode(nextMode);
+        setActivityFocusDate(nextFocus);
+        setActivityActiveDate(null);
+        setActivityTooltip(null);
+        setActivityHover(null);
+        setActivityFocused(null);
+      };
+      const changeActivityYear = (step) => {
+        if (step !== -1 && step !== 1) return;
+        const nextYear = activityYear + step;
+        if (nextYear < minActivityYear || nextYear > currentYear) return;
+        let nextFocus = nextYear === currentYear ? todayKey : `${nextYear}-01-01`;
+        if (ACTIVITY_BAR_MODES.includes(activityMode)) {
+          const focus = parseActivityDate(nextFocus);
+          if (focus !== null) nextFocus = utcDateKey(startOfUtcWeek(focus));
+        }
+        setActivityYear(nextYear);
+        setActivityFocusDate(nextFocus);
+        setActivityActiveDate(null);
+        setActivityTooltip(null);
+        setActivityHover(null);
+        setActivityFocused(null);
+      };
+      const hoverActivityDate = (date, event) => {
+        const position = activityTooltipGeometry(event, activityCardRef);
+        setActivityHover({ date, position });
+        setActivityActiveDate(date);
+        setActivityTooltip(position);
+      };
+      const leaveActivityHover = (date) => {
+        setActivityHover((current) => (current?.date === date ? null : current));
+        if (activityFocused !== null) {
+          setActivityActiveDate(activityFocused.date);
+          setActivityTooltip(activityFocused.position);
+        } else {
+          setActivityActiveDate(null);
+        }
+      };
+      const focusActivityDate = (date, event) => {
+        const position = activityTooltipGeometry(event, activityCardRef);
+        setActivityFocused({ date, position });
+        setActivityFocusDate(date);
+        setActivityActiveDate(date);
+        setActivityTooltip(position);
+      };
+      const blurActivityDate = (date) => {
+        setActivityFocused((current) => (current?.date === date ? null : current));
+        if (activityHover !== null) {
+          setActivityActiveDate(activityHover.date);
+          setActivityTooltip(activityHover.position);
+        } else {
+          setActivityActiveDate(null);
+        }
+      };
+      const moveActivityFocus = (event, dateKey) => {
+        if (event.key === 'Escape') {
+          if (activityActiveDate === null) return;
+          event.preventDefault();
+          event.stopPropagation?.();
+          setActivityHover(null);
+          setActivityFocused(null);
+          setActivityActiveDate(null);
+          return;
+        }
+        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']
+          .includes(event.key)) {
+          return;
+        }
+        event.preventDefault();
+        const date = parseActivityDate(dateKey);
+        if (date === null) return;
+        if (ACTIVITY_BAR_MODES.includes(activityMode)) {
+          const currentWeek = startOfUtcWeek(date);
+          const calendar = createActivityCalendar(activityYear);
+          const firstWeek = calendar.cells[0].date;
+          const finalWeek = calendar.cells[(calendar.weeks - 1) * 7].date;
+          const today = parseActivityDate(todayKey);
+          const availableFinalWeek = activityYear === currentYear && today !== null
+            ? startOfUtcWeek(today)
+            : finalWeek;
+          let nextWeek;
+          switch (event.key) {
+            case 'ArrowLeft':
+            case 'ArrowUp':
+              nextWeek = addUtcDays(currentWeek, -7);
+              break;
+            case 'ArrowRight':
+            case 'ArrowDown':
+              nextWeek = addUtcDays(currentWeek, 7);
+              break;
+            case 'Home':
+              nextWeek = firstWeek;
+              break;
+            case 'End':
+              nextWeek = availableFinalWeek;
+              break;
+            default:
+              return;
+          }
+          if (nextWeek.getTime() < firstWeek.getTime()
+            || nextWeek.getTime() > availableFinalWeek.getTime()) {
+            return;
+          }
+          const nextKey = utcDateKey(nextWeek);
+          setActivityFocusDate(nextKey);
+          setActivityActiveDate(nextKey);
+          const target = activityGridRef.current?.querySelector?.(
+            `[data-activity-week="${nextKey}"]`,
+          );
+          if (target !== null && target !== undefined) {
+            const geometry = activityTooltipGeometry(
+              { currentTarget: target },
+              activityCardRef,
+            );
+            setActivityFocused({ date: nextKey, position: geometry });
+            setActivityTooltip(geometry);
+            target.focus();
+          } else {
+            setActivityFocused({ date: nextKey, position: null });
+          }
+          return;
+        }
+        let nextDate;
+        switch (event.key) {
+          case 'ArrowLeft':
+            nextDate = addUtcDays(date, -7);
+            break;
+          case 'ArrowRight':
+            nextDate = addUtcDays(date, 7);
+            break;
+          case 'ArrowUp':
+            nextDate = addUtcDays(date, -1);
+            break;
+          case 'ArrowDown':
+            nextDate = addUtcDays(date, 1);
+            break;
+          case 'Home':
+            nextDate = new Date(Date.UTC(activityYear, 0, 1));
+            break;
+          case 'End':
+            nextDate = activityYear === currentYear
+              ? parseActivityDate(todayKey)
+              : new Date(Date.UTC(activityYear, 11, 31));
+            break;
+          default:
+            return;
+        }
+        if (nextDate.getUTCFullYear() !== activityYear) return;
+        const nextKey = utcDateKey(nextDate);
+        if (nextKey > todayKey) return;
+        setActivityFocusDate(nextKey);
+        setActivityActiveDate(nextKey);
+        const target = activityGridRef.current?.querySelector?.(
+          `[data-activity-date="${nextKey}"]`,
+        );
+        if (target !== null && target !== undefined) {
+          const geometry = activityTooltipGeometry(
+            { currentTarget: target },
+            activityCardRef,
+          );
+          setActivityFocused({ date: nextKey, position: geometry });
+          setActivityTooltip(geometry);
+          target.focus();
+        } else {
+          setActivityFocused({ date: nextKey, position: null });
+        }
       };
       return h(
         'div',
@@ -1297,6 +2699,64 @@ window.__ModuleLoader__.load({
             },
             renderBalanceState(balanceState, t, locale, retryBalance),
           ),
+        ),
+        h(
+          'section',
+          { className: 'bu-section', 'aria-label': t('activity.title') },
+          h(
+            'div',
+            { className: 'bu-section-header' },
+            h('h3', { className: 'bu-section-title' }, t('activity.title')),
+            h(
+              'div',
+              {
+                role: 'status',
+                'aria-live': 'polite',
+                'aria-busy': activityBusy,
+                className: 'bu-section-meta',
+              },
+              renderUpdatedAt(activityState, t, locale, 'activity.updatedAt'),
+            ),
+            hasActivityData
+              ? renderActivityControls(
+                activityMode,
+                activityYear,
+                minActivityYear,
+                currentYear,
+                t,
+                changeActivityMode,
+                changeActivityYear,
+              )
+              : null,
+          ),
+          h(
+            'div',
+            {
+              role: 'status',
+              'aria-live': 'polite',
+              'aria-busy': activityBusy,
+              className: 'bu-status-region',
+            },
+            renderActivityStatus(activityState, t),
+          ),
+          renderActivityContent(activityState, {
+            mode: activityMode,
+            year: activityYear,
+            todayKey,
+            focusDate: activityFocusDate,
+            activeDate: activityActiveDate,
+            tooltipPosition: activityTooltip,
+            t,
+            locale,
+            gridRef: activityGridRef,
+            cardRef: activityCardRef,
+            scrollRef: activityScrollRef,
+            onHover: hoverActivityDate,
+            onLeaveHover: leaveActivityHover,
+            onFocus: focusActivityDate,
+            onBlur: blurActivityDate,
+            onKeyDown: moveActivityFocus,
+          }),
         ),
         h(
           'section',
@@ -1415,7 +2875,8 @@ window.__ModuleLoader__.load({
           }
           const request = (async () => {
             try {
-              const response = await fetch(endpoint, {
+              const requestUrl = typeof endpoint === 'function' ? endpoint() : endpoint;
+              const response = await fetch(requestUrl, {
                 headers: { accept: 'application/json' },
                 cache: 'no-store',
                 credentials: 'same-origin',
@@ -1471,12 +2932,18 @@ window.__ModuleLoader__.load({
         const t = ctx.locale.bind(LOCALE_NAMESPACE);
         const balanceStore = createRemoteStore(BALANCE_ENDPOINT, isBalanceSnapshot);
         const workspaceStore = createRemoteStore(WORKSPACES_ENDPOINT, isWorkspaceSnapshot);
+        const activityStore = createRemoteStore(
+          () => `${ACTIVITY_ENDPOINT}?tz=${encodeURIComponent(currentTimeZone())}`,
+          isActivitySnapshot,
+        );
         const loadBalance = (signal) => balanceStore.load(signal);
         const loadWorkspaces = (signal) => workspaceStore.load(signal);
+        const loadActivity = (signal) => activityStore.load(signal);
         const injected = () => ({
-          hooks: { balance: balanceStore, workspaces: workspaceStore },
+          hooks: { balance: balanceStore, workspaces: workspaceStore, activity: activityStore },
           loadBalance,
           loadWorkspaces,
+          loadActivity,
         });
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',

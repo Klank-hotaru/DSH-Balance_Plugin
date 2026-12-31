@@ -11,3 +11,7 @@ node_modules/
 Thumbs.db
 .vscode/
 .idea/
+
+# Internal docs kept local only
+/PRD.md
+/docs/
